@@ -91,7 +91,7 @@ export interface UserProfile {
   role: 'student';
   purchasedItems?: string[];
   hasPassword?: boolean;
-  authProvider?: 'otp' | 'password' | 'google';
+  authProvider?: 'password' | 'google';
   createdAt?: string;
 }
 

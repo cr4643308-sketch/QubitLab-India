@@ -20,11 +20,11 @@ const SECTIONS = [
   },
   {
     title: '4. QubitAI Chat & Offline Math Engine',
-    body: 'Basic math expressions are evaluated locally in your browser without leaving your device. General doubts sent to QubitAI are forwarded through our backend server to protect service credentials. Please avoid pasting passwords, OTPs, UPI PINs, or private personal IDs into chat.',
+    body: 'Basic math expressions are evaluated locally in your browser without leaving your device. General doubts sent to QubitAI are forwarded through our backend server to protect service credentials. Please avoid pasting passwords, UPI PINs, or private personal IDs into chat.',
   },
   {
     title: '5. Essential Third-Party Services',
-    body: 'QubitLab does not load ad networks, tracking pixels, or data-broker SDKs. Active essential infrastructure is limited to Google Fonts (typography), optional Gmail SMTP (delivering 6-digit login OTP emails), optional Fast2SMS (SMS OTP delivery when enabled), and optional AI model API calls for QubitAI.',
+    body: 'QubitLab does not load ad networks, tracking pixels, or data-broker SDKs. Active essential infrastructure is limited to Google Fonts (typography) and optional AI model API calls for QubitAI.',
   },
   {
     title: '6. Age & Guardian Notice',

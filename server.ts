@@ -4,7 +4,6 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
-import nodemailer, { type Transporter } from 'nodemailer';
 import bcrypt from 'bcryptjs';
 import { CATEGORIES } from './src/data/categories';
 import { PRODUCTS } from './src/data/products';
@@ -17,10 +16,10 @@ import {
   calculateDiscountedTotal,
   createOrderSchema,
   detectContactType,
+  directSignupSchema,
   formatOrderId,
   passwordLoginSchema,
   passwordSchema,
-  sendOtpSchema,
   setPasswordSchema,
   submitUtrSchema,
   supportPayloadSchema,
@@ -28,7 +27,6 @@ import {
   upiAccountToggleSchema,
   usernameSchema,
   UTR_REGEX,
-  verifyOtpSchema,
   webShownNameSchema,
 } from './src/utils/pricing';
 
@@ -48,12 +46,8 @@ const UPI_WEBHOOK_SECRET =
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30-day persistent user session
 const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12-hour admin session
 const ORDER_TTL_MS = 10 * 60 * 1000; // 10-minute payment expiry timer
-const OTP_TTL_MS = 5 * 60 * 1000; // 5-minute OTP expiry
 const USER_COOKIE_NAME = 'ql_session';
 const ADMIN_COOKIE_NAME = 'ql_admin';
-
-// Reversible toggle: set OTP_SYSTEM_PAUSED=false in env to resume 6-digit OTP verification.
-const OTP_SYSTEM_PAUSED = (process.env.OTP_SYSTEM_PAUSED ?? 'true').toLowerCase() !== 'false';
 
 // Merchant UPI configuration (defaults cleanly for testing; override via env)
 const UPI_PRIMARY_ID = process.env.UPI_PRIMARY_ID?.trim() || '9279225020@ibl';
@@ -100,7 +94,6 @@ function pickNextActiveUpiAccount(): UpiAccountConfig {
 // Suggested DB indexes when migrating to Postgres/Firestore:
 // - users(username) UNIQUE, users(email) UNIQUE, users(phone) UNIQUE
 // - orders(order_id) UNIQUE, orders(user_id, product_id, status), orders(utr) UNIQUE
-// - otp_challenges(id), otp_challenges(expires_at)
 // - support_tickets(created_at DESC)
 const PRODUCT_CATALOG = new Map(PRODUCTS.map((p) => [p.id, p]));
 const CATEGORY_MAP_SERVER = new Map(CATEGORIES.map((c) => [c.id, c]));
@@ -136,7 +129,7 @@ interface ServerUserRecord {
   email?: string;
   phone?: string;
   passwordHash?: string;
-  authProvider?: 'otp' | 'password' | 'google';
+  authProvider?: 'password' | 'google';
   role: 'student';
   createdAt: string;
 }
@@ -149,21 +142,6 @@ interface SessionPayload {
   iat: number;
   exp: number;
   jti: string;
-}
-
-interface OtpChallengeRecord {
-  id: string;
-  mode: 'login' | 'signup';
-  contactType: 'email' | 'phone';
-  contactNormalized: string;
-  username?: string;
-  webShownName?: string;
-  secondaryEmail?: string;
-  passwordHash?: string;
-  otpSalt: string;
-  otpHash: string;
-  attemptsLeft: number;
-  expiresAt: number;
 }
 
 interface RequestWithRaw extends Request {
@@ -180,7 +158,6 @@ const purchasesByUserId = new Map<string, Set<string>>();
 const ordersById = new Map<string, UpiOrder>();
 const usedUtrs = new Set<string>(); // Global UNIQUE constraint preventing UTR replay fraud
 const revokedSessionIds = new Set<string>();
-const otpChallenges = new Map<string, OtpChallengeRecord>();
 const supportTickets: Array<{
   id: string;
   subject: string;
@@ -195,14 +172,6 @@ let claimedAdminCred: { salt: string; hash: string } | null = null;
 function isAdminConfigured(): boolean {
   return Boolean(process.env.ADMIN_PASSCODE?.trim()) || claimedAdminCred !== null;
 }
-
-// Clean expired OTP challenges periodically
-setInterval(() => {
-  const now = Date.now();
-  for (const [id, rec] of otpChallenges) {
-    if (now > rec.expiresAt) otpChallenges.delete(id);
-  }
-}, 60 * 1000).unref?.();
 
 function stripControlChars(value: string, allowNewlines = false): string {
   if (allowNewlines) {
@@ -507,47 +476,8 @@ function isOriginAllowed(origin: string, req: Request): boolean {
 }
 
 // =========================================================================
-// OPTIONAL EMAIL / SMS OTP DELIVERY PROVIDERS
+// EMAIL UNSUBSCRIBE TOKEN HELPERS
 // =========================================================================
-let cachedGmailTransporter: {
-  user: string;
-  pass: string;
-  transporter: Transporter;
-} | null = null;
-
-function stripHeaderControlChars(value: string): string {
-  return value.replace(/[\r\n\0]+/g, ' ').trim();
-}
-
-function getGmailTransporter(): { user: string; transporter: Transporter } | null {
-  const user = stripHeaderControlChars(process.env.GMAIL_USER || '');
-  // Allow 16-char Google App Passwords pasted with spaces (e.g. "abcd efgh ijkl mnop").
-  const pass = (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
-  if (!user || !pass) return null;
-
-  if (
-    cachedGmailTransporter &&
-    cachedGmailTransporter.user === user &&
-    cachedGmailTransporter.pass === pass
-  ) {
-    return { user, transporter: cachedGmailTransporter.transporter };
-  }
-
-  const transporter = nodemailer.createTransport({
-    service: 'gmail',
-    auth: {
-      user,
-      pass,
-    },
-    connectionTimeout: 8000,
-    greetingTimeout: 8000,
-    socketTimeout: 10000,
-  });
-
-  cachedGmailTransporter = { user, pass, transporter };
-  return { user, transporter };
-}
-
 const unsubscribedEmails = new Set<string>();
 
 function buildUnsubscribeToken(email: string): string {
@@ -562,215 +492,6 @@ function verifyUnsubscribeToken(email: string, token: string): boolean {
   if (!email || !token || token.length !== 32) return false;
   const expected = buildUnsubscribeToken(email);
   return timingSafeStringEqual(expected, token);
-}
-
-function buildUnsubscribeUrl(email: string): string {
-  const base =
-    (process.env.APP_URL || process.env.VITE_SITE_URL || 'http://localhost:3000')
-      .trim()
-      .replace(/\/+$/, '');
-  const token = buildUnsubscribeToken(email);
-  return `${base}/api/email/unsubscribe?email=${encodeURIComponent(email.toLowerCase().trim())}&token=${encodeURIComponent(token)}`;
-}
-
-function escapeHtmlBasic(input: string): string {
-  return input
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function buildQubitLabOtpEmailHtml(otp: string, unsubscribeUrl: string): string {
-  const spacedOtp = otp.split('').join(' ');
-  const safeUnsub = escapeHtmlBasic(unsubscribeUrl);
-  return `<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>QubitLab Verification Code</title>
-  </head>
-  <body style="margin:0;padding:0;background-color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#09090b;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f4f4f5;padding:32px 16px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:480px;background-color:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e4e4e7;box-shadow:0 10px 30px rgba(9,9,11,0.08);">
-            <tr>
-              <td style="background-color:#09090b;padding:24px 28px;border-bottom:3px solid #a3e635;">
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
-                  <tr>
-                    <td style="font-size:20px;font-weight:800;letter-spacing:-0.02em;color:#ffffff;">
-                      Qubit<span style="color:#a3e635;">Lab</span>
-                    </td>
-                    <td align="right" style="font-size:11px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:#a1a1aa;">
-                      Secure OTP
-                    </td>
-                  </tr>
-                </table>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:32px 28px 28px 28px;background-color:#ffffff;">
-                <h1 style="margin:0 0 10px 0;font-size:20px;font-weight:700;letter-spacing:-0.01em;color:#09090b;">
-                  Your verification code
-                </h1>
-                <p style="margin:0 0 24px 0;font-size:14px;line-height:1.6;color:#52525b;">
-                  Use the 6-digit code below to verify your email address and sign in to your QubitLab account.
-                </p>
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 24px 0;">
-                  <tr>
-                    <td align="center" style="background-color:#a3e635;border-radius:12px;padding:18px 16px;">
-                      <span style="display:inline-block;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:32px;font-weight:800;letter-spacing:0.14em;color:#09090b;line-height:1;">
-                        ${spacedOtp}
-                      </span>
-                    </td>
-                  </tr>
-                </table>
-                <p style="margin:0 0 12px 0;font-size:13px;line-height:1.5;color:#27272a;">
-                  This code expires in <strong>5 minutes</strong>.
-                </p>
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:20px 0 0 0;border-top:1px solid #e4e4e7;">
-                  <tr>
-                    <td style="padding-top:16px;font-size:12px;line-height:1.5;color:#52525b;">
-                      <strong style="color:#09090b;">Security notice:</strong> Do not share this code with anyone. QubitLab will never ask for your verification code by phone or message.
-                    </td>
-                  </tr>
-                </table>
-              </td>
-            </tr>
-            <tr>
-              <td style="background-color:#fafafa;padding:16px 28px;border-top:1px solid #e4e4e7;font-size:11px;color:#52525B;text-align:center;line-height:1.6;">
-                Sent by QubitLab &bull; India &bull; support@qubitlab.in<br />
-                Don&rsquo;t want product updates or non-essential emails?
-                <a href="${safeUnsub}" style="color:#3f6212;font-weight:600;text-decoration:underline;">Unsubscribe in one click</a>.
-                <br />
-                <span style="font-size:10px;">(Requested login OTPs are transactional security messages.)</span>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`;
-}
-
-interface OtpDeliveryResult {
-  ok: boolean;
-  reason?: 'missing_env' | 'invalid_input' | 'smtp_error' | 'sms_error';
-  errorMessage?: string;
-}
-
-function scrubSecretFromError(message: string, secret?: string): string {
-  if (!secret || secret.length < 4) return message;
-  return message.split(secret).join('[REDACTED]');
-}
-
-async function tryDeliverEmailOtp(email: string, otp: string): Promise<OtpDeliveryResult> {
-  if (!/^\d{6}$/.test(otp)) {
-    return {
-      ok: false,
-      reason: 'invalid_input',
-      errorMessage: 'Generated OTP code was invalid. Please try again.',
-    };
-  }
-  const gmail = getGmailTransporter();
-  if (!gmail) {
-    console.error('OTP_SEND_ERROR: Missing GMAIL_USER or GMAIL_APP_PASSWORD environment variable.');
-    return { ok: false, reason: 'missing_env' };
-  }
-
-  const from =
-    stripHeaderControlChars(process.env.EMAIL_FROM || '') || `QubitLab <${gmail.user}>`;
-  const to = stripHeaderControlChars(email);
-  if (!to) {
-    return {
-      ok: false,
-      reason: 'invalid_input',
-      errorMessage: 'Recipient email address is invalid.',
-    };
-  }
-  const unsubscribeUrl = buildUnsubscribeUrl(to);
-
-  try {
-    await gmail.transporter.sendMail({
-      from,
-      to,
-      subject: `${otp} is your QubitLab verification code`,
-      headers: {
-        'List-Unsubscribe': `<${unsubscribeUrl}>`,
-        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-      },
-      text: `Your QubitLab 6-digit verification code is ${otp}. It expires in 5 minutes. Do not share this code with anyone.\n\nUnsubscribe from non-transactional QubitLab emails: ${unsubscribeUrl}`,
-      html: buildQubitLabOtpEmailHtml(otp, unsubscribeUrl),
-    });
-    return { ok: true };
-  } catch (err) {
-    const rawMsg = err instanceof Error ? err.message : String(err);
-    const rawPass = (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
-    const safeMsg = scrubSecretFromError(rawMsg, rawPass);
-    console.error('OTP_SEND_ERROR:', safeMsg);
-    logServerEvent('warn', 'otp.email_provider_error');
-    const isAuthErr =
-      /EAUTH|535|Invalid login|BadCredentials|Username and Password not accepted/i.test(safeMsg);
-    return {
-      ok: false,
-      reason: 'smtp_error',
-      errorMessage: isAuthErr
-        ? 'Gmail SMTP auth failed — check GMAIL_USER & GMAIL_APP_PASSWORD (use a 16-char Google App Password with 2-Step Verification enabled).'
-        : `Gmail SMTP delivery failed: ${safeMsg.slice(0, 180)}`,
-    };
-  }
-}
-
-async function tryDeliverSmsOtp(phoneNormalized: string, otp: string): Promise<OtpDeliveryResult> {
-  const apiKey = process.env.FAST2SMS_API_KEY?.trim();
-  if (!apiKey) {
-    console.error('OTP_SEND_ERROR: Missing FAST2SMS_API_KEY environment variable.');
-    return { ok: false, reason: 'missing_env' };
-  }
-  const tenDigits = phoneNormalized.replace(/^\+91/, '');
-  // Standard WebOTP format so Android Chrome / OS autofill detects the 6-digit code automatically
-  const smsMessage = `Your QubitLab OTP is ${otp}. Valid for 5 minutes.\n\n@qubitlab-india.vercel.app #${otp}`;
-  try {
-    const res = await fetch('https://www.fast2sms.com/dev/bulkV2', {
-      method: 'POST',
-      headers: {
-        authorization: apiKey,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        route: 'q',
-        message: smsMessage,
-        language: 'english',
-        numbers: tenDigits,
-      }),
-    });
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => '');
-      const safeErr = scrubSecretFromError(errBody.slice(0, 180), apiKey);
-      console.error('OTP_SEND_ERROR:', `SMS provider HTTP ${res.status}`, safeErr);
-      logServerEvent('warn', 'otp.sms_provider_error');
-      return {
-        ok: false,
-        reason: 'sms_error',
-        errorMessage: `SMS OTP delivery failed (HTTP ${res.status}). Check FAST2SMS_API_KEY or use Email OTP.`,
-      };
-    }
-    return { ok: true };
-  } catch (err) {
-    const rawMsg = err instanceof Error ? err.message : String(err);
-    const safeMsg = scrubSecretFromError(rawMsg, apiKey);
-    console.error('OTP_SEND_ERROR:', safeMsg);
-    logServerEvent('warn', 'otp.sms_provider_error');
-    return {
-      ok: false,
-      reason: 'sms_error',
-      errorMessage: `SMS OTP delivery failed: ${safeMsg.slice(0, 180)}`,
-    };
-  }
 }
 
 const ai = new GoogleGenAI({
@@ -862,19 +583,6 @@ app.use(
 );
 
 // Specific strict rate limiters
-const otpSendRateLimit = createRateLimiter({
-  windowMs: 10 * 60 * 1000,
-  maxRequests: 3,
-  message: 'Maximum 3 OTP requests per 10 minutes. Please wait before requesting another code.',
-  keyFn: (req) => String(req.body?.contact ?? '').toLowerCase().slice(0, 60),
-});
-
-const otpVerifyRateLimit = createRateLimiter({
-  windowMs: 10 * 60 * 1000,
-  maxRequests: 12,
-  message: 'Too many OTP verification attempts. Please wait a few minutes.',
-});
-
 const directSignupRateLimit = createRateLimiter({
   windowMs: 10 * 60 * 1000,
   maxRequests: 8,
@@ -926,7 +634,7 @@ app.get('/api/catalog', (_req, res) => {
 });
 
 // =========================================================================
-// UNIFIED EMAIL / MOBILE 6-DIGIT OTP & PASSWORD AUTH
+// PASSWORD-BASED SIGN UP & LOGIN AUTH
 // =========================================================================
 const passwordLoginRateLimit = createRateLimiter({
   windowMs: 10 * 60 * 1000,
@@ -948,19 +656,7 @@ function issueUserSession(res: Response, user: ServerUserRecord): void {
   setAuthCookie(res, USER_COOKIE_NAME, token, Math.floor(SESSION_TTL_MS / 1000));
 }
 
-app.get('/api/auth/config', (_req, res) => {
-  res.json({ otpPaused: OTP_SYSTEM_PAUSED });
-});
-
-app.post('/api/auth/signup-direct', directSignupRateLimit, async (req, res) => {
-  if (!OTP_SYSTEM_PAUSED) {
-    res.status(403).json({
-      ok: false,
-      error: 'Direct sign-up is disabled while OTP verification is active.',
-    });
-    return;
-  }
-
+async function handleDirectSignup(req: Request, res: Response): Promise<void> {
   let rawBody: unknown = req.body ?? {};
   if (typeof rawBody === 'string') {
     try {
@@ -971,10 +667,7 @@ app.post('/api/auth/signup-direct', directSignupRateLimit, async (req, res) => {
     }
   }
 
-  const parsed = sendOtpSchema.safeParse({
-    ...(typeof rawBody === 'object' && rawBody !== null ? rawBody : {}),
-    mode: 'signup',
-  });
+  const parsed = directSignupSchema.safeParse(rawBody);
   if (!parsed.success) {
     res.status(400).json({
       ok: false,
@@ -1078,274 +771,10 @@ app.post('/api/auth/signup-direct', directSignupRateLimit, async (req, res) => {
     user: toPublicUser(user),
     purchasedIds: [],
   });
-});
+}
 
-app.post('/api/auth/send-otp', otpSendRateLimit, async (req, res) => {
-  if (OTP_SYSTEM_PAUSED) {
-    res.status(503).json({
-      ok: false,
-      paused: true,
-      error: 'OTP verification is temporarily paused. Please sign up or log in with your password.',
-    });
-    return;
-  }
-  let rawBody: unknown = req.body ?? {};
-  if (typeof rawBody === 'string') {
-    try {
-      rawBody = JSON.parse(rawBody);
-    } catch {
-      res.status(400).json({ error: 'Invalid JSON request body.' });
-      return;
-    }
-  }
-  const parsed = sendOtpSchema.safeParse(rawBody);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid OTP request.' });
-    return;
-  }
-
-  const { mode, contact, secondaryEmail, password } = parsed.data;
-
-  const detected = detectContactType(contact);
-  if (detected.type === 'invalid') {
-    res.status(400).json({
-      error: 'Enter a valid Email address or 10-digit Indian mobile number.',
-    });
-    return;
-  }
-
-  let cleanUsername: string | undefined;
-  let cleanDisplayName: string | undefined;
-  let cleanSecondaryEmail: string | undefined;
-  let passwordHash: string | undefined;
-
-  if (secondaryEmail) {
-    const sec = detectContactType(secondaryEmail);
-    if (sec.type !== 'email') {
-      res.status(400).json({ error: 'Secondary email address looks invalid.' });
-      return;
-    }
-    cleanSecondaryEmail = sec.normalized;
-  }
-
-  if (mode === 'signup') {
-    const uCheck = usernameSchema.safeParse(parsed.data.username);
-    if (!uCheck.success) {
-      res.status(400).json({ error: uCheck.error.issues[0]?.message || 'Invalid username.' });
-      return;
-    }
-    const nCheck = webShownNameSchema.safeParse(parsed.data.webShownName);
-    if (!nCheck.success) {
-      res.status(400).json({ error: nCheck.error.issues[0]?.message || 'Invalid display name.' });
-      return;
-    }
-    if (password) {
-      const pCheck = passwordSchema.safeParse(password);
-      if (!pCheck.success) {
-        res.status(400).json({ error: pCheck.error.issues[0]?.message || 'Invalid password.' });
-        return;
-      }
-      passwordHash = await bcrypt.hash(pCheck.data, 12);
-    }
-
-    cleanUsername = uCheck.data;
-    cleanDisplayName = stripControlChars(nCheck.data, false).trim();
-
-    if (userIdByUsername.has(cleanUsername)) {
-      res.status(409).json({ error: `Username @${cleanUsername} is already taken.` });
-      return;
-    }
-    if (detected.type === 'email' && userIdByEmail.has(detected.normalized)) {
-      res.status(409).json({ error: 'This email is already registered. Please switch to Login.' });
-      return;
-    }
-    if (detected.type === 'phone' && userIdByPhone.has(detected.normalized)) {
-      res.status(409).json({
-        error: 'This mobile number is already registered. Please switch to Login.',
-      });
-      return;
-    }
-  } else {
-    // Login mode: verify account exists by contact
-    const existingId =
-      detected.type === 'email'
-        ? userIdByEmail.get(detected.normalized)
-        : userIdByPhone.get(detected.normalized);
-    if (!existingId) {
-      res.status(404).json({
-        error: 'No account found with this Email/Mobile. Please switch to Sign Up first.',
-      });
-      return;
-    }
-    const existing = usersById.get(existingId)!;
-    cleanUsername = existing.username;
-    cleanDisplayName = existing.webShownName;
-  }
-
-  // Generate cryptographically random 6-digit OTP & hash with scrypt
-  const otp = String(crypto.randomInt(100000, 1000000));
-  const { salt, hash } = hashSecret(otp);
-  const challengeId = crypto.randomUUID();
-
-  otpChallenges.set(challengeId, {
-    id: challengeId,
-    mode,
-    contactType: detected.type,
-    contactNormalized: detected.normalized,
-    username: cleanUsername,
-    webShownName: cleanDisplayName,
-    secondaryEmail: cleanSecondaryEmail,
-    passwordHash,
-    otpSalt: salt,
-    otpHash: hash,
-    attemptsLeft: 5,
-    expiresAt: Date.now() + OTP_TTL_MS,
-  });
-
-  const delivery =
-    detected.type === 'email'
-      ? await tryDeliverEmailOtp(detected.normalized, otp)
-      : await tryDeliverSmsOtp(detected.normalized, otp);
-
-  logServerEvent('info', 'auth.otp_sent', {
-    mode,
-    channel: detected.type,
-    delivered: delivery.ok,
-    reason: delivery.reason || 'ok',
-  });
-
-  if (!delivery.ok && delivery.reason !== 'missing_env') {
-    otpChallenges.delete(challengeId);
-    res.status(502).json({
-      ok: false,
-      error:
-        delivery.errorMessage ||
-        'OTP delivery failed. Please check server mail/SMS configuration and try again.',
-    });
-    return;
-  }
-
-  if (!delivery.ok && delivery.reason === 'missing_env') {
-    res.json({
-      ok: true,
-      challengeId,
-      channel: detected.type,
-      maskedTarget: detected.display,
-      expiresInSec: Math.floor(OTP_TTL_MS / 1000),
-      deliveredVia: 'preview',
-      previewOtp: otp,
-      previewNotice:
-        detected.type === 'email'
-          ? 'Preview Mode OTP — set GMAIL_USER & GMAIL_APP_PASSWORD for real email delivery.'
-          : 'Preview Mode OTP — set FAST2SMS_API_KEY for real SMS delivery.',
-    });
-    return;
-  }
-
-  res.json({
-    ok: true,
-    challengeId,
-    channel: detected.type,
-    maskedTarget: detected.display,
-    expiresInSec: Math.floor(OTP_TTL_MS / 1000),
-    deliveredVia: detected.type === 'email' ? 'email' : 'sms',
-  });
-});
-
-app.post('/api/auth/verify-otp', otpVerifyRateLimit, (req, res) => {
-  if (OTP_SYSTEM_PAUSED) {
-    res.status(503).json({
-      ok: false,
-      paused: true,
-      error: 'OTP verification is temporarily paused. Please sign up or log in with your password.',
-    });
-    return;
-  }
-  const parsed = verifyOtpSchema.safeParse(req.body ?? {});
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid OTP submission.' });
-    return;
-  }
-
-  const challenge = otpChallenges.get(parsed.data.challengeId);
-  if (!challenge) {
-    res.status(400).json({ error: 'OTP challenge expired or invalid. Please request a new code.' });
-    return;
-  }
-
-  if (Date.now() > challenge.expiresAt) {
-    otpChallenges.delete(challenge.id);
-    res.status(400).json({ error: 'Your 6-digit OTP expired. Please request a fresh code.' });
-    return;
-  }
-
-  if (challenge.attemptsLeft <= 0) {
-    otpChallenges.delete(challenge.id);
-    res.status(429).json({ error: 'Too many wrong attempts. Please request a new OTP.' });
-    return;
-  }
-
-  const valid = verifySecret(parsed.data.otp, challenge.otpSalt, challenge.otpHash);
-  if (!valid) {
-    challenge.attemptsLeft -= 1;
-    if (challenge.attemptsLeft <= 0) {
-      otpChallenges.delete(challenge.id);
-      res.status(429).json({ error: 'Too many wrong attempts. Challenge locked; request a new OTP.' });
-      return;
-    }
-    res.status(401).json({
-      error: `Incorrect OTP. ${challenge.attemptsLeft} attempt${challenge.attemptsLeft === 1 ? '' : 's'} remaining.`,
-    });
-    return;
-  }
-
-  // Consume OTP challenge atomically
-  otpChallenges.delete(challenge.id);
-
-  let user: ServerUserRecord | undefined;
-  if (challenge.mode === 'signup') {
-    const id = crypto.randomUUID();
-    const email =
-      challenge.contactType === 'email' ? challenge.contactNormalized : challenge.secondaryEmail;
-    const phone = challenge.contactType === 'phone' ? challenge.contactNormalized : undefined;
-    user = {
-      id,
-      username: challenge.username!,
-      webShownName: challenge.webShownName!,
-      email,
-      phone,
-      passwordHash: challenge.passwordHash,
-      authProvider: challenge.passwordHash ? 'password' : 'otp',
-      role: 'student',
-      createdAt: new Date().toISOString(),
-    };
-    usersById.set(id, user);
-    userIdByUsername.set(user.username, id);
-    if (email) userIdByEmail.set(email, id);
-    if (phone) userIdByPhone.set(phone, id);
-    purchasesByUserId.set(id, new Set());
-    logServerEvent('info', 'auth.signup_verified', { channel: challenge.contactType });
-  } else {
-    const existingId =
-      challenge.contactType === 'email'
-        ? userIdByEmail.get(challenge.contactNormalized)
-        : userIdByPhone.get(challenge.contactNormalized);
-    user = existingId ? usersById.get(existingId) : undefined;
-    if (!user) {
-      res.status(404).json({ error: 'Account no longer exists. Please sign up.' });
-      return;
-    }
-    logServerEvent('info', 'auth.login_verified', { channel: challenge.contactType });
-  }
-
-  issueUserSession(res, user);
-  res.json({
-    ok: true,
-    isSignup: challenge.mode === 'signup',
-    user: toPublicUser(user),
-    purchasedIds: Array.from(purchasesByUserId.get(user.id) ?? []),
-  });
-});
+app.post('/api/auth/signup-direct', directSignupRateLimit, handleDirectSignup);
+app.post('/api/auth/signup', directSignupRateLimit, handleDirectSignup);
 
 app.post('/api/auth/login-password', passwordLoginRateLimit, async (req, res) => {
   const parsed = passwordLoginSchema.safeParse(req.body ?? {});
@@ -1379,7 +808,7 @@ app.post('/api/auth/login-password', passwordLoginRateLimit, async (req, res) =>
 
   if (!user.passwordHash) {
     res.status(401).json({
-      error: 'This account uses OTP or Google login. Please log in with OTP or Gmail, then set a password.',
+      error: 'No password is set for this account yet.',
     });
     return;
   }
@@ -1500,7 +929,7 @@ app.get('/api/email/unsubscribe', (req, res) => {
       <h1 style="margin:0 0 10px 0;font-size:18px;">${valid ? 'Unsubscribed from update emails' : 'Invalid unsubscribe link'}</h1>
       <p style="margin:0 0 20px 0;font-size:13px;line-height:1.5;color:#a1a1aa;">${
         valid
-          ? 'Your preference has been saved. You will not receive promotional or update emails from QubitLab. Login OTP codes remain active only when you request them.'
+          ? 'Your preference has been saved. You will not receive promotional or update emails from QubitLab.'
           : 'This unsubscribe link is missing or invalid. Contact support@qubitlab.in if you need assistance.'
       }</p>
       <a href="/" style="display:inline-block;background:#a3e635;color:#09090b;text-decoration:none;font-weight:700;font-size:13px;padding:10px 20px;border-radius:999px;">Back to QubitLab</a>

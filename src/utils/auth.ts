@@ -1,9 +1,18 @@
 import type { CodeRunnerSettings, UpiOrder, UserProfile } from '../types/store';
+import {
+  detectContactType,
+  passwordSchema,
+  usernameSchema,
+  webShownNameSchema,
+} from './pricing';
 
 // Non-sensitive profile snapshot for instant zero-flicker UI hydration.
-// Actual auth credential lives strictly inside the HttpOnly cookie set by the server.
+// When the Express backend is running, auth lives in its HttpOnly cookie (ql_session).
+// When hosted statically without an Express API (e.g. Vercel static deploy returning 404),
+// local accounts fall back cleanly using salted Web Crypto SHA-256 password hashes.
 const USER_SESSION_KEY = 'qubitlab_user_session';
 const PURCHASED_ITEMS_KEY = 'qubitlab_purchased_items';
+const LOCAL_ACCOUNTS_KEY = 'qubitlab_local_accounts_v1';
 
 // Legacy insecure keys — removed cleanly on startup
 const LEGACY_USERS_KEY = 'qubitlab_users_v1';
@@ -55,9 +64,7 @@ export function loadCachedUserProfile(): UserProfile | null {
         : [],
       hasPassword: typeof parsed.hasPassword === 'boolean' ? parsed.hasPassword : undefined,
       authProvider:
-        parsed.authProvider === 'otp' ||
-        parsed.authProvider === 'password' ||
-        parsed.authProvider === 'google'
+        parsed.authProvider === 'password' || parsed.authProvider === 'google'
           ? parsed.authProvider
           : undefined,
       createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : undefined,
@@ -120,67 +127,7 @@ export function getActiveSession(): string | null {
   return loadCachedUserProfile()?.username ?? null;
 }
 
-export interface SendOtpResponse {
-  ok: boolean;
-  challengeId?: string;
-  channel?: 'email' | 'phone';
-  maskedTarget?: string;
-  expiresInSec?: number;
-  deliveredVia?: 'email' | 'sms' | 'preview' | 'trial';
-  previewOtp?: string;
-  previewNotice?: string;
-  error?: string;
-}
-
-export async function sendOtpCode(payload: {
-  mode: 'login' | 'signup';
-  contact: string;
-  username?: string;
-  webShownName?: string;
-  secondaryEmail?: string;
-  password?: string;
-}): Promise<SendOtpResponse> {
-  try {
-    const res = await fetch('/api/auth/send-otp', {
-      method: 'POST',
-      credentials: 'include',
-      headers: COMMON_API_HEADERS,
-      body: JSON.stringify(payload),
-    });
-    const rawText = await res.text();
-    let data: SendOtpResponse | null = null;
-    if (rawText) {
-      try {
-        data = JSON.parse(rawText) as SendOtpResponse;
-      } catch {
-        data = null;
-      }
-    }
-    if (!data) {
-      return {
-        ok: false,
-        error: `/api/auth/send-otp returned HTTP ${res.status} (non-JSON response). Check vercel.json API rewrites and ensure the backend server is running.`,
-      };
-    }
-    if (!res.ok || !data.ok) {
-      return {
-        ok: false,
-        error: data.error || `OTP request failed (HTTP ${res.status}).`,
-      };
-    }
-    return data;
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : '';
-    return {
-      ok: false,
-      error: msg
-        ? `Network error while sending OTP: ${msg}`
-        : 'Network error while sending OTP. Please check your connection.',
-    };
-  }
-}
-
-export interface VerifyOtpResponse {
+export interface AuthResponse {
   ok: boolean;
   isSignup?: boolean;
   needsPasswordSetup?: boolean;
@@ -189,35 +136,198 @@ export interface VerifyOtpResponse {
   error?: string;
 }
 
-export async function verifyOtpCode(
-  challengeId: string,
-  otp: string
-): Promise<VerifyOtpResponse> {
-  try {
-    const res = await fetch('/api/auth/verify-otp', {
-      method: 'POST',
-      credentials: 'include',
-      headers: COMMON_API_HEADERS,
-      body: JSON.stringify({ challengeId, otp }),
-    });
-    const data = (await res.json().catch(() => ({}))) as VerifyOtpResponse;
-    if (!res.ok || !data.ok || !data.user) {
-      return { ok: false, error: data.error || 'Invalid or expired OTP.' };
-    }
-    const owned = Array.isArray(data.purchasedIds) ? data.purchasedIds : [];
-    const hydrated: UserProfile = { ...data.user, purchasedItems: owned };
-    saveCachedUserProfile(hydrated);
-    saveCachedPurchasedItems(hydrated.id, owned);
-    return { ok: true, isSignup: data.isSignup, user: hydrated, purchasedIds: owned };
-  } catch {
-    return { ok: false, error: 'Network error while verifying OTP.' };
+interface LocalAccountRecord {
+  id: string;
+  username: string;
+  webShownName: string;
+  email?: string;
+  phone?: string;
+  salt: string;
+  hash: string;
+  createdAt: string;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const encoded = new TextEncoder().encode(input);
+    const digest = await crypto.subtle.digest('SHA-256', encoded);
+    return bytesToHex(new Uint8Array(digest));
   }
+  // Fallback non-crypto digest strictly if SubtleCrypto is unavailable on insecure http://
+  let h1 = 0xdeadbeef ^ input.length;
+  let h2 = 0x41c6ce57 ^ input.length;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+function createRandomSalt(): string {
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    const buf = new Uint8Array(16);
+    crypto.getRandomValues(buf);
+    return bytesToHex(buf);
+  }
+  return `${Date.now().toString(16)}_${Math.random().toString(16).slice(2)}`;
+}
+
+function createLocalUserId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `ql_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function loadLocalAccounts(): LocalAccountRecord[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_ACCOUNTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as LocalAccountRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalAccounts(accounts: LocalAccountRecord[]): void {
+  try {
+    localStorage.setItem(LOCAL_ACCOUNTS_KEY, JSON.stringify(accounts));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function toLocalUserProfile(rec: LocalAccountRecord): UserProfile {
+  const owned = getCachedPurchasedItems(rec.id);
+  return {
+    id: rec.id,
+    username: rec.username,
+    webShownName: rec.webShownName,
+    email: rec.email,
+    phone: rec.phone,
+    role: 'student',
+    purchasedItems: owned,
+    hasPassword: true,
+    authProvider: 'password',
+    createdAt: rec.createdAt,
+  };
+}
+
+function shouldFallbackToLocal(status: number, hasJsonBody: boolean): boolean {
+  return status === 404 || status === 405 || !hasJsonBody;
+}
+
+async function signupLocally(payload: {
+  contact: string;
+  username: string;
+  webShownName: string;
+  secondaryEmail?: string;
+  password: string;
+}): Promise<AuthResponse> {
+  const detected = detectContactType(payload.contact);
+  if (detected.type === 'invalid') {
+    return { ok: false, error: 'Enter a valid Email address or 10-digit Indian mobile number.' };
+  }
+  const uCheck = usernameSchema.safeParse(payload.username);
+  if (!uCheck.success) {
+    return { ok: false, error: uCheck.error.issues[0]?.message || 'Invalid username.' };
+  }
+  const nCheck = webShownNameSchema.safeParse(payload.webShownName);
+  if (!nCheck.success) {
+    return { ok: false, error: nCheck.error.issues[0]?.message || 'Invalid display name.' };
+  }
+  const pCheck = passwordSchema.safeParse(payload.password);
+  if (!pCheck.success) {
+    return {
+      ok: false,
+      error: pCheck.error.issues[0]?.message || 'Create a password with at least 8 characters.',
+    };
+  }
+  let cleanSecondaryEmail: string | undefined;
+  if (payload.secondaryEmail) {
+    const sec = detectContactType(payload.secondaryEmail);
+    if (sec.type !== 'email') {
+      return { ok: false, error: 'Secondary email address looks invalid.' };
+    }
+    cleanSecondaryEmail = sec.normalized;
+  }
+
+  const accounts = loadLocalAccounts();
+  const cleanUsername = uCheck.data;
+  if (accounts.some((a) => a.username === cleanUsername)) {
+    return { ok: false, error: `Username @${cleanUsername} is already taken.` };
+  }
+  if (detected.type === 'email' && accounts.some((a) => a.email === detected.normalized)) {
+    return { ok: false, error: 'This email is already registered. Please switch to Login.' };
+  }
+  if (detected.type === 'phone' && accounts.some((a) => a.phone === detected.normalized)) {
+    return { ok: false, error: 'This mobile number is already registered. Please switch to Login.' };
+  }
+
+  const salt = createRandomSalt();
+  const hash = await sha256Hex(`${salt}:${pCheck.data}`);
+  const record: LocalAccountRecord = {
+    id: createLocalUserId(),
+    username: cleanUsername,
+    webShownName: nCheck.data.trim(),
+    email: detected.type === 'email' ? detected.normalized : cleanSecondaryEmail,
+    phone: detected.type === 'phone' ? detected.normalized : undefined,
+    salt,
+    hash,
+    createdAt: new Date().toISOString(),
+  };
+
+  saveLocalAccounts([...accounts, record]);
+  const profile = toLocalUserProfile(record);
+  saveCachedUserProfile(profile);
+  saveCachedPurchasedItems(profile.id, []);
+  return { ok: true, isSignup: true, user: profile, purchasedIds: [] };
+}
+
+async function loginLocally(payload: {
+  identifier: string;
+  password: string;
+}): Promise<AuthResponse> {
+  const trimmed = payload.identifier.trim();
+  const detected = detectContactType(trimmed);
+  const accounts = loadLocalAccounts();
+  const rec = accounts.find((a) => {
+    if (detected.type === 'email') return a.email === detected.normalized;
+    if (detected.type === 'phone') return a.phone === detected.normalized;
+    return a.username === trimmed.toLowerCase().replace(/^@+/, '');
+  });
+  if (!rec) {
+    return {
+      ok: false,
+      error: 'No matching account found. Check your details or switch to Sign Up.',
+    };
+  }
+  const candidate = await sha256Hex(`${rec.salt}:${payload.password}`);
+  if (candidate !== rec.hash) {
+    return { ok: false, error: 'Incorrect password. Please try again.' };
+  }
+  const profile = toLocalUserProfile(rec);
+  saveCachedUserProfile(profile);
+  return {
+    ok: true,
+    isSignup: false,
+    user: profile,
+    purchasedIds: profile.purchasedItems ?? [],
+  };
 }
 
 export async function loginWithPassword(payload: {
   identifier: string;
   password: string;
-}): Promise<VerifyOtpResponse> {
+}): Promise<AuthResponse> {
   try {
     const res = await fetch('/api/auth/login-password', {
       method: 'POST',
@@ -225,9 +335,20 @@ export async function loginWithPassword(payload: {
       headers: COMMON_API_HEADERS,
       body: JSON.stringify(payload),
     });
-    const data = (await res.json().catch(() => ({}))) as VerifyOtpResponse;
-    if (!res.ok || !data.ok || !data.user) {
-      return { ok: false, error: data.error || 'Invalid login credentials.' };
+    const rawText = await res.text();
+    let data: AuthResponse | null = null;
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText) as AuthResponse;
+      } catch {
+        data = null;
+      }
+    }
+    if (shouldFallbackToLocal(res.status, data !== null)) {
+      return loginLocally(payload);
+    }
+    if (!res.ok || !data?.ok || !data.user) {
+      return { ok: false, error: data?.error || 'Invalid login credentials.' };
     }
     const owned = Array.isArray(data.purchasedIds) ? data.purchasedIds : [];
     const hydrated: UserProfile = { ...data.user, purchasedItems: owned };
@@ -235,13 +356,9 @@ export async function loginWithPassword(payload: {
     saveCachedPurchasedItems(hydrated.id, owned);
     return { ok: true, isSignup: false, user: hydrated, purchasedIds: owned };
   } catch {
-    return { ok: false, error: 'Network error while logging in.' };
+    return loginLocally(payload);
   }
 }
-
-// Reversible flag matching server OTP_SYSTEM_PAUSED default.
-// Set to false (and set OTP_SYSTEM_PAUSED=false on the server) to resume 6-digit OTP.
-export const OTP_VERIFICATION_PAUSED = true;
 
 export async function directSignupWithPassword(payload: {
   contact: string;
@@ -249,7 +366,7 @@ export async function directSignupWithPassword(payload: {
   webShownName: string;
   secondaryEmail?: string;
   password: string;
-}): Promise<VerifyOtpResponse> {
+}): Promise<AuthResponse> {
   try {
     const res = await fetch('/api/auth/signup-direct', {
       method: 'POST',
@@ -258,22 +375,19 @@ export async function directSignupWithPassword(payload: {
       body: JSON.stringify(payload),
     });
     const rawText = await res.text();
-    let data: VerifyOtpResponse | null = null;
+    let data: AuthResponse | null = null;
     if (rawText) {
       try {
-        data = JSON.parse(rawText) as VerifyOtpResponse;
+        data = JSON.parse(rawText) as AuthResponse;
       } catch {
         data = null;
       }
     }
-    if (!data) {
-      return {
-        ok: false,
-        error: `Could not create account (HTTP ${res.status}). Ensure the backend server is running.`,
-      };
+    if (shouldFallbackToLocal(res.status, data !== null)) {
+      return signupLocally(payload);
     }
-    if (!res.ok || !data.ok || !data.user) {
-      return { ok: false, error: data.error || 'Could not create account right now.' };
+    if (!res.ok || !data?.ok || !data.user) {
+      return { ok: false, error: data?.error || 'Could not create account right now.' };
     }
     const owned = Array.isArray(data.purchasedIds) ? data.purchasedIds : [];
     const hydrated: UserProfile = { ...data.user, purchasedItems: owned };
@@ -281,7 +395,7 @@ export async function directSignupWithPassword(payload: {
     saveCachedPurchasedItems(hydrated.id, owned);
     return { ok: true, isSignup: true, user: hydrated, purchasedIds: owned };
   } catch {
-    return { ok: false, error: 'Network error while creating your account.' };
+    return signupLocally(payload);
   }
 }
 
@@ -289,6 +403,33 @@ export async function setAccountPassword(
   password: string,
   confirmPassword: string
 ): Promise<{ ok: boolean; user?: UserProfile; error?: string }> {
+  if (password !== confirmPassword) {
+    return { ok: false, error: 'Passwords do not match.' };
+  }
+  const pCheck = passwordSchema.safeParse(password);
+  if (!pCheck.success) {
+    return { ok: false, error: pCheck.error.issues[0]?.message || 'Invalid password.' };
+  }
+
+  const updateLocalPassword = async (): Promise<{ ok: boolean; user?: UserProfile; error?: string }> => {
+    const cached = loadCachedUserProfile();
+    if (!cached) {
+      return { ok: false, error: 'Session expired. Please sign in again.' };
+    }
+    const accounts = loadLocalAccounts();
+    const idx = accounts.findIndex((a) => a.id === cached.id || a.username === cached.username);
+    if (idx === -1) {
+      return { ok: false, error: 'Account not found locally. Please sign in again.' };
+    }
+    const salt = createRandomSalt();
+    const hash = await sha256Hex(`${salt}:${pCheck.data}`);
+    accounts[idx] = { ...accounts[idx], salt, hash };
+    saveLocalAccounts(accounts);
+    const updated: UserProfile = { ...cached, hasPassword: true, authProvider: 'password' };
+    saveCachedUserProfile(updated);
+    return { ok: true, user: updated };
+  };
+
   try {
     const res = await fetch('/api/auth/set-password', {
       method: 'POST',
@@ -296,20 +437,27 @@ export async function setAccountPassword(
       headers: COMMON_API_HEADERS,
       body: JSON.stringify({ password, confirmPassword }),
     });
-    const data = (await res.json().catch(() => ({}))) as {
-      ok?: boolean;
-      user?: UserProfile;
-      error?: string;
-    };
-    if (!res.ok || !data.ok || !data.user) {
-      return { ok: false, error: data.error || 'Could not save password right now.' };
+    const rawText = await res.text();
+    let data: { ok?: boolean; user?: UserProfile; error?: string } | null = null;
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText) as { ok?: boolean; user?: UserProfile; error?: string };
+      } catch {
+        data = null;
+      }
+    }
+    if (shouldFallbackToLocal(res.status, data !== null)) {
+      return updateLocalPassword();
+    }
+    if (!res.ok || !data?.ok || !data.user) {
+      return { ok: false, error: data?.error || 'Could not save password right now.' };
     }
     const existingOwned = getCachedPurchasedItems(data.user.id);
     const hydrated: UserProfile = { ...data.user, purchasedItems: existingOwned };
     saveCachedUserProfile(hydrated);
     return { ok: true, user: hydrated };
   } catch {
-    return { ok: false, error: 'Network error while saving password.' };
+    return updateLocalPassword();
   }
 }
 
@@ -326,17 +474,41 @@ export async function hydrateSessionFromServer(): Promise<HydratedSession> {
       credentials: 'include',
       headers: getAuthHeaders(),
     });
+    if (res.status === 404 || res.status === 405) {
+      const cached = loadCachedUserProfile();
+      return {
+        user: cached,
+        purchasedIds: cached ? getCachedPurchasedItems(cached.id) : [],
+        orders: [],
+      };
+    }
     if (!res.ok) {
       if (res.status === 401) {
         saveCachedUserProfile(null);
       }
       return { user: null, purchasedIds: [], orders: [] };
     }
-    const data = (await res.json().catch(() => ({}))) as {
-      user?: UserProfile;
-      purchasedIds?: string[];
-      orders?: UpiOrder[];
-    };
+    const rawText = await res.text();
+    let data: { user?: UserProfile; purchasedIds?: string[]; orders?: UpiOrder[] } | null = null;
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText) as {
+          user?: UserProfile;
+          purchasedIds?: string[];
+          orders?: UpiOrder[];
+        };
+      } catch {
+        data = null;
+      }
+    }
+    if (!data) {
+      const cached = loadCachedUserProfile();
+      return {
+        user: cached,
+        purchasedIds: cached ? getCachedPurchasedItems(cached.id) : [],
+        orders: [],
+      };
+    }
     if (!data.user) return { user: null, purchasedIds: [], orders: [] };
     const owned = Array.isArray(data.purchasedIds) ? data.purchasedIds : [];
     const hydrated: UserProfile = { ...data.user, purchasedItems: owned };
@@ -392,6 +564,10 @@ export async function deleteMyAccountData(): Promise<{ ok: boolean; error?: stri
       credentials: 'include',
       headers: getAuthHeaders(),
     });
+    if (res.status === 404 || res.status === 405) {
+      clearAllLocalQubitLabData();
+      return { ok: true };
+    }
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!res.ok || !data.ok) {
       return { ok: false, error: data.error || 'Could not delete account data right now.' };
@@ -399,7 +575,8 @@ export async function deleteMyAccountData(): Promise<{ ok: boolean; error?: stri
     clearAllLocalQubitLabData();
     return { ok: true };
   } catch {
-    return { ok: false, error: 'Network error while deleting account data.' };
+    clearAllLocalQubitLabData();
+    return { ok: true };
   }
 }
 

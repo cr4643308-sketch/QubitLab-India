@@ -35,7 +35,7 @@ const POLICY_PREVIEWS: Record<
     title: 'Privacy Policy',
     icon: ShieldCheck,
     points: [
-      'We collect only essentials: Username, Display Name, Email or Mobile OTP contact, and UPI Order/UTR records.',
+      'We collect only essentials: Username, Display Name, Email or Mobile contact, and UPI Order/UTR records.',
       'No home address, date of birth, or unnecessary personal details required.',
       'You can clear browser storage or permanently delete your account anytime from Delete Data.',
     ],

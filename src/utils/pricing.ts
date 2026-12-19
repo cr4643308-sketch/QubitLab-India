@@ -13,7 +13,6 @@ export const VALID_PAYMENT_METHODS = ['phonepe', 'paytm', 'gpay', 'upi'] as cons
 export type PaymentMethodId = (typeof VALID_PAYMENT_METHODS)[number];
 
 export const UTR_REGEX = /^\d{12}$/;
-export const OTP_REGEX = /^\d{6}$/;
 export const USERNAME_REGEX = /^[a-z0-9_]{3,24}$/;
 export const UPI_ID_REGEX = /^[a-zA-Z0-9._-]{2,64}@[a-zA-Z]{2,32}$/;
 
@@ -152,8 +151,7 @@ export const passwordSchema = z
   .min(8, 'Password must be at least 8 characters long.')
   .max(128, 'Password must be 128 characters or fewer.');
 
-export const sendOtpSchema = z.object({
-  mode: z.enum(['login', 'signup']),
+export const directSignupSchema = z.object({
   contact: z.string().trim().min(5, 'Enter a valid email or 10-digit Indian mobile number.').max(120),
   username: z.string().trim().max(32).optional().default(''),
   webShownName: z.string().trim().max(40).optional().default(''),
@@ -175,11 +173,6 @@ export const setPasswordSchema = z
     message: 'Passwords do not match.',
     path: ['confirmPassword'],
   });
-
-export const verifyOtpSchema = z.object({
-  challengeId: z.string().trim().min(1).max(120),
-  otp: z.string().trim().regex(OTP_REGEX, 'Enter the exact 6-digit OTP code.'),
-});
 
 export const createOrderSchema = z.object({
   productId: z.string().trim().min(1).max(120),
