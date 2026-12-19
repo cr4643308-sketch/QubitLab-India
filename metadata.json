@@ -1,0 +1,6 @@
+{
+  "name": "QubitLab",
+  "description": "Affordable tech guides, ready-made code packs, and engineering blueprints across 15 curated developer categories.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

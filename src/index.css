@@ -1,0 +1,213 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-serif: "Instrument Serif", Georgia, "Times New Roman", serif;
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-obsidian: #09090B;
+  --color-charcoal: #111114;
+  --color-surface-light: #F4F4F5;
+  --color-hairline-light: #E4E4E7;
+  --color-lime-accent: #A3E635;
+  --color-lime-hover: #BEF264;
+  --color-lime-ink: #65A30D;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    transition: background-color 0.2s ease, color 0.2s ease;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.03em;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Editorial italic emphasis word paired with subtle lime underline */
+.ql-editorial-italic {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  padding-right: 0.04em;
+  text-decoration: underline;
+  text-decoration-color: rgba(163, 230, 53, 0.85);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 6px;
+}
+
+/* Unified crisp editorial card surface with subtle top-left lime wash */
+.ql-card {
+  background-color: #FFFFFF;
+  background-image: radial-gradient(circle at top left, rgba(163, 230, 53, 0.12), transparent 55%);
+  border: 1px solid #E4E4E7;
+  box-shadow: 0 1px 2px rgba(9, 9, 11, 0.04);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.ql-card:hover {
+  border-color: #A3E635;
+  transform: translateY(-4px);
+  box-shadow: 0 14px 30px -12px rgba(9, 9, 11, 0.1), 0 0 0 1px rgba(163, 230, 53, 0.22);
+}
+
+.dark .ql-card {
+  background-color: #111114;
+  background-image: radial-gradient(circle at top left, rgba(163, 230, 53, 0.08), transparent 55%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+}
+
+.dark .ql-card:hover {
+  border-color: rgba(163, 230, 53, 0.45);
+  transform: translateY(-4px);
+  box-shadow: 0 16px 36px -14px rgba(0, 0, 0, 0.7), 0 0 24px -10px rgba(163, 230, 53, 0.25);
+}
+
+/* Non-interactive editorial card shell (no hover lift) */
+.ql-card-static {
+  background-color: #FFFFFF;
+  background-image: radial-gradient(circle at top left, rgba(163, 230, 53, 0.1), transparent 55%);
+  border: 1px solid #E4E4E7;
+  box-shadow: 0 1px 2px rgba(9, 9, 11, 0.04);
+}
+
+.dark .ql-card-static {
+  background-color: #111114;
+  background-image: radial-gradient(circle at top left, rgba(163, 230, 53, 0.07), transparent 55%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+}
+
+/* Classy 44x44 squircle icon badge */
+.ql-squircle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 0.75rem;
+  flex-shrink: 0;
+  background-color: #F7FEE7;
+  border: 1px solid #BEF264;
+  color: #3F6212;
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease;
+}
+
+.dark .ql-squircle {
+  background-color: rgba(163, 230, 53, 0.12);
+  border: 1px solid rgba(163, 230, 53, 0.3);
+  color: #A3E635;
+}
+
+/* Sleek JetBrains Mono bordered metadata micro-pill */
+.ql-micro-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 9999px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  background-color: #F4F4F5;
+  border: 1px solid #E4E4E7;
+  color: #3F3F46;
+}
+
+.dark .ql-micro-pill {
+  background-color: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #D4D4D8;
+}
+
+/* Subtle architectural grid — restrained, low-contrast */
+.hero-grid-dark {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.hero-grid-light {
+  background-image:
+    linear-gradient(rgba(9, 9, 11, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(9, 9, 11, 0.035) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+/* Minimal custom scrollbars */
+.ql-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.ql-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ql-scroll::-webkit-scrollbar-thumb {
+  background: rgba(161, 161, 170, 0.28);
+  border-radius: 9999px;
+}
+
+.ql-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(163, 230, 53, 0.65);
+}
+
+/* Accessible lime focus ring utility */
+.ql-focus:focus-visible {
+  outline: 2px solid #A3E635;
+  outline-offset: 2px;
+}
+
+/* Native GPU View Transition rules: disable default crossfade for crisp clip-path sweep */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 2;
+}
+
+/* Briefly pause CSS transitions while View Transition captures final theme snapshot */
+html.ql-theme-snap,
+html.ql-theme-snap *,
+html.ql-theme-snap *::before,
+html.ql-theme-snap *::after {
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
