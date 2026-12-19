@@ -239,6 +239,52 @@ export async function loginWithPassword(payload: {
   }
 }
 
+// Reversible flag matching server OTP_SYSTEM_PAUSED default.
+// Set to false (and set OTP_SYSTEM_PAUSED=false on the server) to resume 6-digit OTP.
+export const OTP_VERIFICATION_PAUSED = true;
+
+export async function directSignupWithPassword(payload: {
+  contact: string;
+  username: string;
+  webShownName: string;
+  secondaryEmail?: string;
+  password: string;
+}): Promise<VerifyOtpResponse> {
+  try {
+    const res = await fetch('/api/auth/signup-direct', {
+      method: 'POST',
+      credentials: 'include',
+      headers: COMMON_API_HEADERS,
+      body: JSON.stringify(payload),
+    });
+    const rawText = await res.text();
+    let data: VerifyOtpResponse | null = null;
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText) as VerifyOtpResponse;
+      } catch {
+        data = null;
+      }
+    }
+    if (!data) {
+      return {
+        ok: false,
+        error: `Could not create account (HTTP ${res.status}). Ensure the backend server is running.`,
+      };
+    }
+    if (!res.ok || !data.ok || !data.user) {
+      return { ok: false, error: data.error || 'Could not create account right now.' };
+    }
+    const owned = Array.isArray(data.purchasedIds) ? data.purchasedIds : [];
+    const hydrated: UserProfile = { ...data.user, purchasedItems: owned };
+    saveCachedUserProfile(hydrated);
+    saveCachedPurchasedItems(hydrated.id, owned);
+    return { ok: true, isSignup: true, user: hydrated, purchasedIds: owned };
+  } catch {
+    return { ok: false, error: 'Network error while creating your account.' };
+  }
+}
+
 export async function setAccountPassword(
   password: string,
   confirmPassword: string

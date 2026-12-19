@@ -52,6 +52,9 @@ const OTP_TTL_MS = 5 * 60 * 1000; // 5-minute OTP expiry
 const USER_COOKIE_NAME = 'ql_session';
 const ADMIN_COOKIE_NAME = 'ql_admin';
 
+// Reversible toggle: set OTP_SYSTEM_PAUSED=false in env to resume 6-digit OTP verification.
+const OTP_SYSTEM_PAUSED = (process.env.OTP_SYSTEM_PAUSED ?? 'true').toLowerCase() !== 'false';
+
 // Merchant UPI configuration (defaults cleanly for testing; override via env)
 const UPI_PRIMARY_ID = process.env.UPI_PRIMARY_ID?.trim() || '9279225020@ibl';
 const UPI_PAYEE_NAME = process.env.UPI_PAYEE_NAME?.trim() || 'Archana Kumari';
@@ -872,6 +875,12 @@ const otpVerifyRateLimit = createRateLimiter({
   message: 'Too many OTP verification attempts. Please wait a few minutes.',
 });
 
+const directSignupRateLimit = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  maxRequests: 8,
+  message: 'Too many sign-up attempts. Please wait a few minutes and try again.',
+});
+
 const upiOrderRateLimit = createRateLimiter({
   windowMs: 10 * 60 * 1000,
   maxRequests: 5,
@@ -939,7 +948,147 @@ function issueUserSession(res: Response, user: ServerUserRecord): void {
   setAuthCookie(res, USER_COOKIE_NAME, token, Math.floor(SESSION_TTL_MS / 1000));
 }
 
+app.get('/api/auth/config', (_req, res) => {
+  res.json({ otpPaused: OTP_SYSTEM_PAUSED });
+});
+
+app.post('/api/auth/signup-direct', directSignupRateLimit, async (req, res) => {
+  if (!OTP_SYSTEM_PAUSED) {
+    res.status(403).json({
+      ok: false,
+      error: 'Direct sign-up is disabled while OTP verification is active.',
+    });
+    return;
+  }
+
+  let rawBody: unknown = req.body ?? {};
+  if (typeof rawBody === 'string') {
+    try {
+      rawBody = JSON.parse(rawBody);
+    } catch {
+      res.status(400).json({ ok: false, error: 'Invalid JSON request body.' });
+      return;
+    }
+  }
+
+  const parsed = sendOtpSchema.safeParse({
+    ...(typeof rawBody === 'object' && rawBody !== null ? rawBody : {}),
+    mode: 'signup',
+  });
+  if (!parsed.success) {
+    res.status(400).json({
+      ok: false,
+      error: parsed.error.issues[0]?.message || 'Invalid sign-up details.',
+    });
+    return;
+  }
+
+  const { contact, secondaryEmail, password } = parsed.data;
+  const detected = detectContactType(contact);
+  if (detected.type === 'invalid') {
+    res.status(400).json({
+      ok: false,
+      error: 'Enter a valid Email address or 10-digit Indian mobile number.',
+    });
+    return;
+  }
+
+  const uCheck = usernameSchema.safeParse(parsed.data.username);
+  if (!uCheck.success) {
+    res.status(400).json({ ok: false, error: uCheck.error.issues[0]?.message || 'Invalid username.' });
+    return;
+  }
+  const nCheck = webShownNameSchema.safeParse(parsed.data.webShownName);
+  if (!nCheck.success) {
+    res.status(400).json({
+      ok: false,
+      error: nCheck.error.issues[0]?.message || 'Invalid display name.',
+    });
+    return;
+  }
+  const pCheck = passwordSchema.safeParse(password);
+  if (!pCheck.success) {
+    res.status(400).json({
+      ok: false,
+      error: pCheck.error.issues[0]?.message || 'Create a password with at least 8 characters.',
+    });
+    return;
+  }
+
+  let cleanSecondaryEmail: string | undefined;
+  if (secondaryEmail) {
+    const sec = detectContactType(secondaryEmail);
+    if (sec.type !== 'email') {
+      res.status(400).json({ ok: false, error: 'Secondary email address looks invalid.' });
+      return;
+    }
+    cleanSecondaryEmail = sec.normalized;
+  }
+
+  const cleanUsername = uCheck.data;
+  const cleanDisplayName = stripControlChars(nCheck.data, false).trim();
+
+  if (userIdByUsername.has(cleanUsername)) {
+    res.status(409).json({ ok: false, error: `Username @${cleanUsername} is already taken.` });
+    return;
+  }
+  if (detected.type === 'email' && userIdByEmail.has(detected.normalized)) {
+    res.status(409).json({
+      ok: false,
+      error: 'This email is already registered. Please switch to Login.',
+    });
+    return;
+  }
+  if (detected.type === 'phone' && userIdByPhone.has(detected.normalized)) {
+    res.status(409).json({
+      ok: false,
+      error: 'This mobile number is already registered. Please switch to Login.',
+    });
+    return;
+  }
+
+  const passwordHash = await bcrypt.hash(pCheck.data, 12);
+  const id = crypto.randomUUID();
+  const email = detected.type === 'email' ? detected.normalized : cleanSecondaryEmail;
+  const phone = detected.type === 'phone' ? detected.normalized : undefined;
+
+  const user: ServerUserRecord = {
+    id,
+    username: cleanUsername,
+    webShownName: cleanDisplayName,
+    email,
+    phone,
+    passwordHash,
+    authProvider: 'password',
+    role: 'student',
+    createdAt: new Date().toISOString(),
+  };
+
+  usersById.set(id, user);
+  userIdByUsername.set(user.username, id);
+  if (email) userIdByEmail.set(email, id);
+  if (phone) userIdByPhone.set(phone, id);
+  purchasesByUserId.set(id, new Set());
+  logServerEvent('info', 'auth.signup_direct', { channel: detected.type });
+
+  issueUserSession(res, user);
+  res.json({
+    ok: true,
+    isSignup: true,
+    user: toPublicUser(user),
+    purchasedIds: [],
+  });
+});
+
 app.post('/api/auth/send-otp', otpSendRateLimit, async (req, res) => {
+  if (OTP_SYSTEM_PAUSED) {
+    res.status(503).json({
+      ok: false,
+      paused: true,
+      error: 'OTP verification is temporarily paused. Please sign up or log in with your password.',
+    });
+    return;
+  }
   let rawBody: unknown = req.body ?? {};
   if (typeof rawBody === 'string') {
     try {
@@ -1104,6 +1253,14 @@ app.post('/api/auth/send-otp', otpSendRateLimit, async (req, res) => {
 });
 
 app.post('/api/auth/verify-otp', otpVerifyRateLimit, (req, res) => {
+  if (OTP_SYSTEM_PAUSED) {
+    res.status(503).json({
+      ok: false,
+      paused: true,
+      error: 'OTP verification is temporarily paused. Please sign up or log in with your password.',
+    });
+    return;
+  }
   const parsed = verifyOtpSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid OTP submission.' });

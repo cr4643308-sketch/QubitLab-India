@@ -21,7 +21,9 @@ import { QubitLogo } from './QubitLogo';
 import { QubitBouncingLoader } from './QubitBouncingLoader';
 import { OtpDigitInput, type OtpVisualStatus } from './OtpDigitInput';
 import {
+  directSignupWithPassword,
   loginWithPassword,
+  OTP_VERIFICATION_PAUSED,
   sendOtpCode,
   verifyOtpCode,
 } from '../utils/auth';
@@ -332,6 +334,31 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
 
     setSubmitting(true);
     try {
+      if (OTP_VERIFICATION_PAUSED && mode === 'signup') {
+        const res = await directSignupWithPassword({
+          contact: contact.trim(),
+          username: cleanUsername,
+          webShownName: webShownName.trim(),
+          secondaryEmail:
+            detected.type === 'phone' && secondaryEmail.trim()
+              ? secondaryEmail.trim()
+              : undefined,
+          password,
+        });
+        if (!res.ok || !res.user) {
+          triggerError(res.error || 'Could not create your account right now.');
+          return;
+        }
+        onAuthenticated(res.user, res.purchasedIds ?? [], true);
+        return;
+      }
+
+      if (OTP_VERIFICATION_PAUSED) {
+        triggerError('OTP verification is temporarily paused. Please log in with your password.');
+        setLoginMethod('password');
+        return;
+      }
+
       const res = await sendOtpCode({
         mode,
         contact: contact.trim(),
@@ -514,7 +541,9 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
               transition={{ type: 'spring', stiffness: 360, damping: 26 }}
               className="w-full rounded-2xl px-3.5 py-2.5 border border-[#A3E635]/55 bg-[#F7FEE7] dark:bg-[#A3E635]/12 text-[11.5px] font-medium text-center text-[#09090B] dark:text-white shadow-sm"
             >
-              Direct Google Login is coming soon! Please use Email/Mobile OTP or Password for now.
+              {OTP_VERIFICATION_PAUSED
+                ? 'Direct Google Login is coming soon! Please sign up or log in with your Password for now.'
+                : 'Direct Google Login is coming soon! Please use Email/Mobile OTP or Password for now.'}
             </motion.div>
           )}
         </AnimatePresence>
@@ -569,7 +598,9 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
             {step === 'otp'
               ? `Code sent to ${maskedTarget} · Valid for 5 minutes.`
               : mode === 'login'
-              ? 'Login with your Password or 6-digit OTP.'
+              ? OTP_VERIFICATION_PAUSED
+                ? 'Login with your Username, Email, or Mobile and Password.'
+                : 'Login with your Password or 6-Digit OTP.'
               : 'Sign up with Email/Mobile and your custom password.'}
           </p>
         </div>
@@ -866,7 +897,11 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
                       <QubitBouncingLoader size="sm" tone="dark" label="Creating account" />
                     ) : (
                       <>
-                        <span>Create Account &amp; Verify OTP</span>
+                        <span>
+                          {OTP_VERIFICATION_PAUSED
+                            ? 'Create Account'
+                            : 'Create Account & Verify OTP'}
+                        </span>
                         <ArrowRight strokeWidth={2.2} className="h-4 w-4" aria-hidden="true" />
                       </>
                     )}
@@ -885,36 +920,38 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
                 </form>
               ) : (
                 <div className="space-y-3.5">
-                  {/* Login method switcher: Password | 6-Digit OTP */}
-                  <div className="grid grid-cols-2 p-1 rounded-full bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-white/[0.1]">
-                    {(
-                      [
-                        { id: 'password', label: 'Password' },
-                        { id: 'otp', label: '6-Digit OTP' },
-                      ] as const
-                    ).map((m) => {
-                      const active = loginMethod === m.id;
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => {
-                            setLoginMethod(m.id);
-                            setError(null);
-                          }}
-                          className={`py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ql-focus ${
-                            active
-                              ? 'bg-[#09090B] text-white dark:bg-white dark:text-[#09090B]'
-                              : 'text-[#52525B] dark:text-[#A1A1AA] hover:text-[#09090B] dark:hover:text-white'
-                          }`}
-                        >
-                          {m.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {/* Login method switcher: Password | 6-Digit OTP (hidden while OTP is paused) */}
+                  {!OTP_VERIFICATION_PAUSED && (
+                    <div className="grid grid-cols-2 p-1 rounded-full bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-white/[0.1]">
+                      {(
+                        [
+                          { id: 'password', label: 'Password' },
+                          { id: 'otp', label: '6-Digit OTP' },
+                        ] as const
+                      ).map((m) => {
+                        const active = loginMethod === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => {
+                              setLoginMethod(m.id);
+                              setError(null);
+                            }}
+                            className={`py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors ql-focus ${
+                              active
+                                ? 'bg-[#09090B] text-white dark:bg-white dark:text-[#09090B]'
+                                : 'text-[#52525B] dark:text-[#A1A1AA] hover:text-[#09090B] dark:hover:text-white'
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
 
-                  {loginMethod === 'password' ? (
+                  {OTP_VERIFICATION_PAUSED || loginMethod === 'password' ? (
                     <form onSubmit={handlePasswordLoginSubmit} className="space-y-3.5">
                       <div>
                         <label
