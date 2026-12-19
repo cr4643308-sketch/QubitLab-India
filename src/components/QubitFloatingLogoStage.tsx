@@ -340,16 +340,6 @@ export function QubitFloatingLogoStage({ theme }: QubitFloatingLogoStageProps) {
         }`}
       />
 
-      {/* Subtle architectural orbital ring */}
-      <div
-        aria-hidden="true"
-        className={`pointer-events-none absolute inset-6 sm:inset-7 rounded-full border border-dashed transition-colors duration-300 ${
-          isDark
-            ? 'border-[#A3E635]/20'
-            : 'border-[#65A30D]/30'
-        }`}
-      />
-
       {/* 6 floating translucent glossy micro-bubbles */}
       {MICRO_BUBBLES.map((b, idx) => (
         <span

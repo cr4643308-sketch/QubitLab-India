@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import nodemailer, { type Transporter } from 'nodemailer';
+import bcrypt from 'bcryptjs';
 import { CATEGORIES } from './src/data/categories';
 import { PRODUCTS } from './src/data/products';
 import type { UpiAccountConfig, UpiOrder, UserProfile } from './src/types/store';
@@ -17,7 +18,10 @@ import {
   createOrderSchema,
   detectContactType,
   formatOrderId,
+  passwordLoginSchema,
+  passwordSchema,
   sendOtpSchema,
+  setPasswordSchema,
   submitUtrSchema,
   supportPayloadSchema,
   upiAccountAddSchema,
@@ -128,6 +132,8 @@ interface ServerUserRecord {
   webShownName: string;
   email?: string;
   phone?: string;
+  passwordHash?: string;
+  authProvider?: 'otp' | 'password' | 'google';
   role: 'student';
   createdAt: string;
 }
@@ -150,6 +156,7 @@ interface OtpChallengeRecord {
   username?: string;
   webShownName?: string;
   secondaryEmail?: string;
+  passwordHash?: string;
   otpSalt: string;
   otpHash: string;
   attemptsLeft: number;
@@ -376,6 +383,8 @@ function toPublicUser(rec: ServerUserRecord): UserProfile {
     phone: rec.phone,
     role: rec.role,
     purchasedItems: Array.from(purchasesByUserId.get(rec.id) ?? []),
+    hasPassword: Boolean(rec.passwordHash),
+    authProvider: rec.authProvider,
     createdAt: rec.createdAt,
   };
 }
@@ -678,6 +687,8 @@ async function tryDeliverSmsOtp(phoneNormalized: string, otp: string): Promise<b
   const apiKey = process.env.FAST2SMS_API_KEY?.trim();
   if (!apiKey) return false;
   const tenDigits = phoneNormalized.replace(/^\+91/, '');
+  // Standard WebOTP format so Android Chrome / OS autofill detects the 6-digit code automatically
+  const smsMessage = `Your QubitLab OTP is ${otp}. Valid for 5 minutes.\n\n@qubitlab-india.vercel.app #${otp}`;
   try {
     const res = await fetch('https://www.fast2sms.com/dev/bulkV2', {
       method: 'POST',
@@ -686,8 +697,9 @@ async function tryDeliverSmsOtp(phoneNormalized: string, otp: string): Promise<b
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        route: 'otp',
-        variables_values: otp,
+        route: 'q',
+        message: smsMessage,
+        language: 'english',
         numbers: tenDigits,
       }),
     });
@@ -739,25 +751,28 @@ app.use((_req, res, next) => {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
   const hasTurnstile = Boolean(process.env.VITE_TURNSTILE_SITE_KEY?.trim());
+  const scriptSrcs = ["'self'", "'unsafe-inline'"];
+  if (hasTurnstile) scriptSrcs.push('https://challenges.cloudflare.com');
+  if (!isProduction) scriptSrcs.push("'unsafe-eval'");
+  const connectSrcs = [
+    "'self'",
+    'https://fonts.googleapis.com',
+    'https://fonts.gstatic.com',
+  ];
+  if (hasTurnstile) connectSrcs.push('https://challenges.cloudflare.com');
+  const frameSrcs = ["'self'"];
+  if (hasTurnstile) frameSrcs.push('https://challenges.cloudflare.com');
   const cspDirectives = [
     "default-src 'self'",
     "base-uri 'self'",
     "object-src 'none'",
     "form-action 'self'",
-    hasTurnstile
-      ? "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com"
-      : isProduction
-      ? "script-src 'self' 'unsafe-inline'"
-      : "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+    `script-src ${scriptSrcs.join(' ')}`,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
     "img-src 'self' data: blob:",
-    hasTurnstile
-      ? "connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com https://challenges.cloudflare.com"
-      : "connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com",
-    hasTurnstile
-      ? "frame-src 'self' https://challenges.cloudflare.com"
-      : "frame-src 'self'",
+    `connect-src ${connectSrcs.join(' ')}`,
+    `frame-src ${frameSrcs.join(' ')}`,
     "frame-ancestors 'self' https://*.google.com https://*.googleapis.com https://*.aistudio.google.com https://*.run.app",
   ];
   res.setHeader('Content-Security-Policy', cspDirectives.join('; '));
@@ -866,19 +881,101 @@ app.get('/api/catalog', (_req, res) => {
 });
 
 // =========================================================================
-// UNIFIED EMAIL / MOBILE 6-DIGIT OTP AUTHENTICATION + CAPTCHA
+// UNIFIED EMAIL / MOBILE 6-DIGIT OTP & PASSWORD AUTH + EASY CAPTCHA
 // =========================================================================
+const passwordLoginRateLimit = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  maxRequests: 10,
+  message: 'Too many login attempts. Please wait a few minutes and try again.',
+});
+
+function generateEasyMathChallenge(): { prompt: string; expected: string; op: string } {
+  const ops = ['+', '-', '×', '÷'] as const;
+  const op = ops[crypto.randomInt(0, ops.length)];
+  if (op === '+') {
+    const a = crypto.randomInt(1, 10);
+    const b = crypto.randomInt(1, 10);
+    return { prompt: `${a} + ${b}`, expected: String(a + b), op };
+  }
+  if (op === '-') {
+    const a = crypto.randomInt(3, 10);
+    const b = crypto.randomInt(1, a + 1);
+    return { prompt: `${a} - ${b}`, expected: String(a - b), op };
+  }
+  if (op === '×') {
+    const a = crypto.randomInt(2, 6);
+    const b = crypto.randomInt(2, 6);
+    return { prompt: `${a} × ${b}`, expected: String(a * b), op };
+  }
+  // Exact whole-number division with zero decimals (divisor 2..5, quotient 2..5)
+  const divisor = crypto.randomInt(2, 6);
+  const quotient = crypto.randomInt(2, 6);
+  const dividend = divisor * quotient;
+  return { prompt: `${dividend} ÷ ${divisor}`, expected: String(quotient), op };
+}
+
+async function verifyCaptchaSubmission(
+  challengeToken: string,
+  answer: string,
+  remoteIp: string
+): Promise<{ ok: boolean; error?: string }> {
+  // Only delegate to Turnstile when explicitly submitted as a Turnstile token
+  if (challengeToken === 'turnstile' && process.env.TURNSTILE_SECRET_KEY?.trim()) {
+    const ok = await verifyTurnstileToken(answer, remoteIp);
+    if (!ok) {
+      return { ok: false, error: 'Captcha verification failed. Please try again.' };
+    }
+    return { ok: true };
+  }
+  const challenge = verifySignedPayload<{ expected: string; exp: number }>(challengeToken);
+  if (!challenge || Date.now() > challenge.exp) {
+    return { ok: false, error: 'Captcha expired. Please solve the new challenge.' };
+  }
+  if (!timingSafeStringEqual(challenge.expected, answer.trim())) {
+    return { ok: false, error: 'Incorrect human verification answer. Please try again.' };
+  }
+  return { ok: true };
+}
+
+function issueUserSession(res: Response, user: ServerUserRecord): void {
+  const now = Date.now();
+  const token = signToken({
+    sub: user.id,
+    username: user.username,
+    webShownName: user.webShownName,
+    role: 'student',
+    iat: now,
+    exp: now + SESSION_TTL_MS,
+    jti: crypto.randomUUID(),
+  });
+  setAuthCookie(res, USER_COOKIE_NAME, token, Math.floor(SESSION_TTL_MS / 1000));
+}
+
 app.get('/api/auth/captcha', (_req, res) => {
-  const a = crypto.randomInt(2, 12);
-  const b = crypto.randomInt(2, 12);
-  const expected = String(a + b);
+  res.setHeader('Cache-Control', 'no-store');
+  const { prompt, expected, op } = generateEasyMathChallenge();
   const exp = Date.now() + 5 * 60 * 1000;
-  const challengeToken = signToken({ a, b, expected, exp });
+  const challengeToken = signToken({ op, expected, exp });
   res.json({
-    mode: process.env.TURNSTILE_SECRET_KEY?.trim() ? 'turnstile' : 'math',
-    prompt: `${a} + ${b}`,
+    mode: 'math',
+    prompt,
     challengeToken,
   });
+});
+
+app.post('/api/auth/captcha/check', (req, res) => {
+  const challengeToken = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : '';
+  const answer = typeof req.body?.answer === 'string' ? req.body.answer.trim() : '';
+  if (!challengeToken || !answer) {
+    res.json({ correct: false });
+    return;
+  }
+  const challenge = verifySignedPayload<{ expected: string; exp: number }>(challengeToken);
+  if (!challenge || Date.now() > challenge.exp) {
+    res.json({ correct: false, expired: true });
+    return;
+  }
+  res.json({ correct: timingSafeStringEqual(challenge.expected, answer) });
 });
 
 app.post('/api/auth/send-otp', otpSendRateLimit, async (req, res) => {
@@ -888,25 +985,12 @@ app.post('/api/auth/send-otp', otpSendRateLimit, async (req, res) => {
     return;
   }
 
-  const { mode, contact, secondaryEmail, captchaChallengeId, captchaAnswer } = parsed.data;
+  const { mode, contact, secondaryEmail, password, captchaChallengeId, captchaAnswer } = parsed.data;
 
-  // Verify Captcha (Cloudflare Turnstile if configured, otherwise signed math challenge)
-  if (process.env.TURNSTILE_SECRET_KEY?.trim()) {
-    const ok = await verifyTurnstileToken(captchaAnswer, req.ip || '');
-    if (!ok) {
-      res.status(400).json({ error: 'Captcha verification failed. Please try again.' });
-      return;
-    }
-  } else {
-    const challenge = verifySignedPayload<{ expected: string; exp: number }>(captchaChallengeId);
-    if (!challenge || Date.now() > challenge.exp) {
-      res.status(400).json({ error: 'Captcha expired. Please solve the new challenge.' });
-      return;
-    }
-    if (!timingSafeStringEqual(challenge.expected, captchaAnswer.trim())) {
-      res.status(400).json({ error: 'Incorrect human verification answer. Please try again.' });
-      return;
-    }
+  const captchaResult = await verifyCaptchaSubmission(captchaChallengeId, captchaAnswer, req.ip || '');
+  if (!captchaResult.ok) {
+    res.status(400).json({ error: captchaResult.error });
+    return;
   }
 
   const detected = detectContactType(contact);
@@ -920,6 +1004,7 @@ app.post('/api/auth/send-otp', otpSendRateLimit, async (req, res) => {
   let cleanUsername: string | undefined;
   let cleanDisplayName: string | undefined;
   let cleanSecondaryEmail: string | undefined;
+  let passwordHash: string | undefined;
 
   if (secondaryEmail) {
     const sec = detectContactType(secondaryEmail);
@@ -941,6 +1026,15 @@ app.post('/api/auth/send-otp', otpSendRateLimit, async (req, res) => {
       res.status(400).json({ error: nCheck.error.issues[0]?.message || 'Invalid display name.' });
       return;
     }
+    if (password) {
+      const pCheck = passwordSchema.safeParse(password);
+      if (!pCheck.success) {
+        res.status(400).json({ error: pCheck.error.issues[0]?.message || 'Invalid password.' });
+        return;
+      }
+      passwordHash = await bcrypt.hash(pCheck.data, 12);
+    }
+
     cleanUsername = uCheck.data;
     cleanDisplayName = stripControlChars(nCheck.data, false).trim();
 
@@ -959,7 +1053,7 @@ app.post('/api/auth/send-otp', otpSendRateLimit, async (req, res) => {
       return;
     }
   } else {
-    // Login mode: verify account exists by contact (or allow username lookup if provided)
+    // Login mode: verify account exists by contact
     const existingId =
       detected.type === 'email'
         ? userIdByEmail.get(detected.normalized)
@@ -988,6 +1082,7 @@ app.post('/api/auth/send-otp', otpSendRateLimit, async (req, res) => {
     username: cleanUsername,
     webShownName: cleanDisplayName,
     secondaryEmail: cleanSecondaryEmail,
+    passwordHash,
     otpSalt: salt,
     otpHash: hash,
     attemptsLeft: 5,
@@ -1072,6 +1167,8 @@ app.post('/api/auth/verify-otp', otpVerifyRateLimit, (req, res) => {
       webShownName: challenge.webShownName!,
       email,
       phone,
+      passwordHash: challenge.passwordHash,
+      authProvider: challenge.passwordHash ? 'password' : 'otp',
       role: 'student',
       createdAt: new Date().toISOString(),
     };
@@ -1094,23 +1191,89 @@ app.post('/api/auth/verify-otp', otpVerifyRateLimit, (req, res) => {
     logServerEvent('info', 'auth.login_verified', { channel: challenge.contactType });
   }
 
-  const now = Date.now();
-  const token = signToken({
-    sub: user.id,
-    username: user.username,
-    webShownName: user.webShownName,
-    role: 'student',
-    iat: now,
-    exp: now + SESSION_TTL_MS,
-    jti: crypto.randomUUID(),
-  });
-
-  setAuthCookie(res, USER_COOKIE_NAME, token, Math.floor(SESSION_TTL_MS / 1000));
+  issueUserSession(res, user);
   res.json({
     ok: true,
     isSignup: challenge.mode === 'signup',
     user: toPublicUser(user),
     purchasedIds: Array.from(purchasesByUserId.get(user.id) ?? []),
+  });
+});
+
+app.post('/api/auth/login-password', passwordLoginRateLimit, async (req, res) => {
+  const parsed = passwordLoginSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid login details.' });
+    return;
+  }
+
+  const { identifier, password, captchaChallengeId, captchaAnswer } = parsed.data;
+  const captchaResult = await verifyCaptchaSubmission(captchaChallengeId, captchaAnswer, req.ip || '');
+  if (!captchaResult.ok) {
+    res.status(400).json({ error: captchaResult.error });
+    return;
+  }
+
+  // Match by email, Indian mobile number, or @username
+  const trimmed = identifier.trim();
+  const detected = detectContactType(trimmed);
+  let userId: string | undefined;
+  if (detected.type === 'email') {
+    userId = userIdByEmail.get(detected.normalized);
+  } else if (detected.type === 'phone') {
+    userId = userIdByPhone.get(detected.normalized);
+  } else {
+    const cleanUsername = trimmed.toLowerCase().replace(/^@+/, '');
+    userId = userIdByUsername.get(cleanUsername);
+  }
+
+  const user = userId ? usersById.get(userId) : undefined;
+  if (!user) {
+    res.status(401).json({
+      error: 'No matching account found. Check your details or switch to Sign Up.',
+    });
+    return;
+  }
+
+  if (!user.passwordHash) {
+    res.status(401).json({
+      error: 'This account uses OTP or Google login. Please log in with OTP or Gmail, then set a password.',
+    });
+    return;
+  }
+
+  const match = await bcrypt.compare(password, user.passwordHash);
+  if (!match) {
+    res.status(401).json({ error: 'Incorrect password. Please try again.' });
+    return;
+  }
+
+  issueUserSession(res, user);
+  logServerEvent('info', 'auth.password_login');
+  res.json({
+    ok: true,
+    isSignup: false,
+    user: toPublicUser(user),
+    purchasedIds: Array.from(purchasesByUserId.get(user.id) ?? []),
+  });
+});
+
+app.post('/api/auth/set-password', requireAuth, async (req: RequestWithRaw, res) => {
+  const parsed = setPasswordSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid password.' });
+    return;
+  }
+  const user = usersById.get(req.auth!.sub);
+  if (!user) {
+    res.status(401).json({ error: 'Session expired. Please sign in again.' });
+    return;
+  }
+  user.passwordHash = await bcrypt.hash(parsed.data.password, 12);
+  logServerEvent('info', 'auth.password_set');
+  res.json({
+    ok: true,
+    user: toPublicUser(user),
   });
 });
 

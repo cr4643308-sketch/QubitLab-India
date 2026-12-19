@@ -5,7 +5,11 @@ import {
   calculateDiscountedTotal,
   createOrderSchema,
   detectContactType,
+  evaluatePasswordStrength,
+  generateStrongPassword,
   isProductUnlocked,
+  passwordSchema,
+  setPasswordSchema,
   submitUtrSchema,
   supportPayloadSchema,
   usernameSchema,
@@ -132,3 +136,40 @@ describe('Unified Smart Contact Detection & Form Validation', () => {
     ).toBe(true);
   });
 });
+
+describe('Password Strength, Suggestion & Confirmation', () => {
+  it('scores weak, good, and strong passwords accurately', () => {
+    expect(evaluatePasswordStrength('abc').label).toBe('Weak');
+    expect(evaluatePasswordStrength('abcdef12').label).toBe('Weak');
+    expect(evaluatePasswordStrength('Abcdef12').label).toBe('Good');
+    expect(evaluatePasswordStrength('Qb!8xP#2vK9m').label).toBe('Strong');
+  });
+
+  it('generates strong 12+ character CSPRNG passwords with all classes', () => {
+    const pw = generateStrongPassword(12);
+    expect(pw.length).toBeGreaterThanOrEqual(12);
+    expect(/[A-Z]/.test(pw)).toBe(true);
+    expect(/[a-z]/.test(pw)).toBe(true);
+    expect(/[0-9]/.test(pw)).toBe(true);
+    expect(/[^A-Za-z0-9]/.test(pw)).toBe(true);
+    expect(evaluatePasswordStrength(pw).label).toBe('Strong');
+  });
+
+  it('validates minimum password length and matching confirmation', () => {
+    expect(passwordSchema.safeParse('short').success).toBe(false);
+    expect(passwordSchema.safeParse('Strong!9Pass').success).toBe(true);
+    expect(
+      setPasswordSchema.safeParse({
+        password: 'Strong!9Pass',
+        confirmPassword: 'Different!9Pass',
+      }).success
+    ).toBe(false);
+    expect(
+      setPasswordSchema.safeParse({
+        password: 'Strong!9Pass',
+        confirmPassword: 'Strong!9Pass',
+      }).success
+    ).toBe(true);
+  });
+});
+

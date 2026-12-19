@@ -53,6 +53,13 @@ export function loadCachedUserProfile(): UserProfile | null {
       purchasedItems: Array.isArray(parsed.purchasedItems)
         ? parsed.purchasedItems.filter((x): x is string => typeof x === 'string')
         : [],
+      hasPassword: typeof parsed.hasPassword === 'boolean' ? parsed.hasPassword : undefined,
+      authProvider:
+        parsed.authProvider === 'otp' ||
+        parsed.authProvider === 'password' ||
+        parsed.authProvider === 'google'
+          ? parsed.authProvider
+          : undefined,
       createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : undefined,
     };
   } catch {
@@ -129,6 +136,25 @@ export async function fetchCaptchaChallenge(): Promise<CaptchaChallenge | null> 
   }
 }
 
+export async function checkCaptchaAnswer(
+  challengeToken: string,
+  answer: string
+): Promise<boolean> {
+  try {
+    const res = await fetch('/api/auth/captcha/check', {
+      method: 'POST',
+      credentials: 'include',
+      headers: COMMON_API_HEADERS,
+      body: JSON.stringify({ challengeToken, answer }),
+    });
+    if (!res.ok) return false;
+    const data = (await res.json().catch(() => ({}))) as { correct?: boolean };
+    return data.correct === true;
+  } catch {
+    return false;
+  }
+}
+
 export interface SendOtpResponse {
   ok: boolean;
   challengeId?: string;
@@ -146,6 +172,7 @@ export async function sendOtpCode(payload: {
   username?: string;
   webShownName?: string;
   secondaryEmail?: string;
+  password?: string;
   captchaChallengeId: string;
   captchaAnswer: string;
 }): Promise<SendOtpResponse> {
@@ -169,6 +196,7 @@ export async function sendOtpCode(payload: {
 export interface VerifyOtpResponse {
   ok: boolean;
   isSignup?: boolean;
+  needsPasswordSetup?: boolean;
   user?: UserProfile;
   purchasedIds?: string[];
   error?: string;
@@ -196,6 +224,61 @@ export async function verifyOtpCode(
     return { ok: true, isSignup: data.isSignup, user: hydrated, purchasedIds: owned };
   } catch {
     return { ok: false, error: 'Network error while verifying OTP.' };
+  }
+}
+
+export async function loginWithPassword(payload: {
+  identifier: string;
+  password: string;
+  captchaChallengeId: string;
+  captchaAnswer: string;
+}): Promise<VerifyOtpResponse> {
+  try {
+    const res = await fetch('/api/auth/login-password', {
+      method: 'POST',
+      credentials: 'include',
+      headers: COMMON_API_HEADERS,
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as VerifyOtpResponse;
+    if (!res.ok || !data.ok || !data.user) {
+      return { ok: false, error: data.error || 'Invalid login credentials.' };
+    }
+    const owned = Array.isArray(data.purchasedIds) ? data.purchasedIds : [];
+    const hydrated: UserProfile = { ...data.user, purchasedItems: owned };
+    saveCachedUserProfile(hydrated);
+    saveCachedPurchasedItems(hydrated.id, owned);
+    return { ok: true, isSignup: false, user: hydrated, purchasedIds: owned };
+  } catch {
+    return { ok: false, error: 'Network error while logging in.' };
+  }
+}
+
+export async function setAccountPassword(
+  password: string,
+  confirmPassword: string
+): Promise<{ ok: boolean; user?: UserProfile; error?: string }> {
+  try {
+    const res = await fetch('/api/auth/set-password', {
+      method: 'POST',
+      credentials: 'include',
+      headers: COMMON_API_HEADERS,
+      body: JSON.stringify({ password, confirmPassword }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      user?: UserProfile;
+      error?: string;
+    };
+    if (!res.ok || !data.ok || !data.user) {
+      return { ok: false, error: data.error || 'Could not save password right now.' };
+    }
+    const existingOwned = getCachedPurchasedItems(data.user.id);
+    const hydrated: UserProfile = { ...data.user, purchasedItems: existingOwned };
+    saveCachedUserProfile(hydrated);
+    return { ok: true, user: hydrated };
+  } catch {
+    return { ok: false, error: 'Network error while saving password.' };
   }
 }
 

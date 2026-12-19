@@ -90,6 +90,8 @@ export interface UserProfile {
   phone?: string;
   role: 'student';
   purchasedItems?: string[];
+  hasPassword?: boolean;
+  authProvider?: 'otp' | 'password' | 'google';
   createdAt?: string;
 }
 

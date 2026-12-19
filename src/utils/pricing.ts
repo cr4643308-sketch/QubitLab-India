@@ -147,15 +147,38 @@ export const webShownNameSchema = z
   .min(2, 'Display name must be at least 2 characters.')
   .max(40, 'Display name must be 40 characters or fewer.');
 
+export const passwordSchema = z
+  .string()
+  .min(8, 'Password must be at least 8 characters long.')
+  .max(128, 'Password must be 128 characters or fewer.');
+
 export const sendOtpSchema = z.object({
   mode: z.enum(['login', 'signup']),
   contact: z.string().trim().min(5, 'Enter a valid email or 10-digit Indian mobile number.').max(120),
   username: z.string().trim().max(32).optional().default(''),
   webShownName: z.string().trim().max(40).optional().default(''),
   secondaryEmail: z.string().trim().max(120).optional().default(''),
-  captchaChallengeId: z.string().trim().min(1).max(200),
-  captchaAnswer: z.string().trim().min(1, 'Please complete the human verification check.').max(1200),
+  password: z.string().max(128).optional().default(''),
+  captchaChallengeId: z.string().trim().min(1).max(300),
+  captchaAnswer: z.string().trim().min(1, 'Please solve the math verification check.').max(1200),
 });
+
+export const passwordLoginSchema = z.object({
+  identifier: z.string().trim().min(3, 'Enter your username, email, or mobile number.').max(120),
+  password: z.string().min(1, 'Enter your password.').max(128),
+  captchaChallengeId: z.string().trim().min(1).max(300),
+  captchaAnswer: z.string().trim().min(1, 'Please solve the math verification check.').max(1200),
+});
+
+export const setPasswordSchema = z
+  .object({
+    password: passwordSchema,
+    confirmPassword: z.string().min(8, 'Please re-enter your password.').max(128),
+  })
+  .refine((v) => v.password === v.confirmPassword, {
+    message: 'Passwords do not match.',
+    path: ['confirmPassword'],
+  });
 
 export const verifyOtpSchema = z.object({
   challengeId: z.string().trim().min(1).max(120),
@@ -238,3 +261,116 @@ export const aiPromptPayloadSchema = z.object({
 export function isProductUnlocked(productId: string, ownedIds: readonly string[]): boolean {
   return Boolean(productId) && ownedIds.includes(productId);
 }
+
+export interface PasswordStrengthResult {
+  score: 0 | 1 | 2 | 3;
+  label: 'Weak' | 'Good' | 'Strong';
+  percent: number;
+  hasMinLength: boolean;
+  hasUpper: boolean;
+  hasLower: boolean;
+  hasNumber: boolean;
+  hasSymbol: boolean;
+}
+
+export function evaluatePasswordStrength(password: string): PasswordStrengthResult {
+  const hasMinLength = password.length >= 8;
+  const hasUpper = /[A-Z]/.test(password);
+  const hasLower = /[a-z]/.test(password);
+  const hasNumber = /[0-9]/.test(password);
+  const hasSymbol = /[^A-Za-z0-9]/.test(password);
+
+  if (!password) {
+    return {
+      score: 0,
+      label: 'Weak',
+      percent: 0,
+      hasMinLength,
+      hasUpper,
+      hasLower,
+      hasNumber,
+      hasSymbol,
+    };
+  }
+
+  let points = 0;
+  if (hasMinLength) points += 1;
+  if (password.length >= 11) points += 1;
+  if (hasUpper && hasLower) points += 1;
+  if (hasNumber) points += 1;
+  if (hasSymbol) points += 1;
+
+  if (!hasMinLength || points <= 2) {
+    return {
+      score: 1,
+      label: 'Weak',
+      percent: 33,
+      hasMinLength,
+      hasUpper,
+      hasLower,
+      hasNumber,
+      hasSymbol,
+    };
+  }
+  if (points <= 4) {
+    return {
+      score: 2,
+      label: 'Good',
+      percent: 66,
+      hasMinLength,
+      hasUpper,
+      hasLower,
+      hasNumber,
+      hasSymbol,
+    };
+  }
+  return {
+    score: 3,
+    label: 'Strong',
+    percent: 100,
+    hasMinLength,
+    hasUpper,
+    hasLower,
+    hasNumber,
+    hasSymbol,
+  };
+}
+
+/**
+ * Generates a cryptographically random strong password containing uppercase,
+ * lowercase, numbers, and symbols (default 12 characters).
+ */
+export function generateStrongPassword(length = 12): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#$%&*?_+-=';
+  const all = upper + lower + digits + symbols;
+  const targetLen = Math.max(12, length);
+
+  const randomIndex = (max: number): number => {
+    const arr = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(arr);
+    return arr[0] % max;
+  };
+
+  const chars = [
+    upper[randomIndex(upper.length)],
+    lower[randomIndex(lower.length)],
+    digits[randomIndex(digits.length)],
+    symbols[randomIndex(symbols.length)],
+  ];
+
+  while (chars.length < targetLen) {
+    chars.push(all[randomIndex(all.length)]);
+  }
+
+  // Fisher-Yates shuffle using CSPRNG
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = randomIndex(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+
+  return chars.join('');
+}
+
