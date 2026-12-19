@@ -7,7 +7,6 @@ import {
   Copy,
   Eye,
   KeyRound,
-  Loader2,
   LogOut,
   Plus,
   RefreshCw,
@@ -15,6 +14,7 @@ import {
   Wallet,
   XCircle,
 } from 'lucide-react';
+import { QubitBouncingLoader } from './QubitBouncingLoader';
 import { COMMON_API_HEADERS, getAuthHeaders } from '../utils/auth';
 import { formatINR } from '../data/products';
 import type { UpiAccountConfig, UpiOrder } from '../types/store';
@@ -216,7 +216,7 @@ export function AdminPaymentsPage() {
   if (loading) {
     return (
       <div className="min-h-[55vh] flex items-center justify-center">
-        <Loader2 strokeWidth={2} className="h-7 w-7 animate-spin text-[#3F6212] dark:text-[#A3E635]" />
+        <QubitBouncingLoader size="lg" tone="lime" label="Loading payments dashboard" />
       </div>
     );
   }
@@ -262,7 +262,7 @@ export function AdminPaymentsPage() {
               disabled={submittingAuth}
               className="w-full h-11 rounded-full bg-[#A3E635] hover:bg-[#BEF264] text-[#09090B] text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
             >
-              {submittingAuth && <Loader2 strokeWidth={2.2} className="h-4 w-4 animate-spin" />}
+              {submittingAuth && <QubitBouncingLoader size="sm" tone="dark" label="Unlocking dashboard" />}
               <span>{configured ? 'Unlock Dashboard' : 'Set Passcode & Open'}</span>
             </button>
           </form>

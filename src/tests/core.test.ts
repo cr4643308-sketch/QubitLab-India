@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { solveMathQuery } from '../utils/mathSolver';
+import { searchQubitLab } from '../utils/smartSearch';
 import {
   buildUpiDeepLink,
   calculateDiscountedTotal,
@@ -172,4 +173,40 @@ describe('Password Strength, Suggestion & Confirmation', () => {
     ).toBe(true);
   });
 });
+
+describe('Smart Fuzzy Search Engine (searchQubitLab)', () => {
+  it('tolerates common typos like pyhton, cybrsec, recat, and matsh', () => {
+    const py = searchQubitLab('pyhton');
+    expect(py.entries.length).toBeGreaterThan(0);
+    expect(py.entries.some((e) => e.item.title.toLowerCase().includes('python'))).toBe(true);
+
+    const cyb = searchQubitLab('cybrsec');
+    expect(cyb.entries.length).toBeGreaterThan(0);
+    expect(cyb.entries.some((e) => e.item.title.toLowerCase().includes('cyber'))).toBe(true);
+
+    const rec = searchQubitLab('recat');
+    expect(rec.entries.length).toBeGreaterThan(0);
+    expect(rec.entries.some((e) => e.item.title.toLowerCase().includes('react'))).toBe(true);
+
+    const mth = searchQubitLab('matsh');
+    expect(mth.entries.length).toBeGreaterThan(0);
+    expect(mth.entries.some((e) => e.item.title.toLowerCase().includes('math'))).toBe(true);
+  });
+
+  it('filters results strictly by Free and Under ₹999 chips', () => {
+    const freeResults = searchQubitLab('', 'free');
+    expect(freeResults.entries.length).toBeGreaterThan(0);
+    expect(freeResults.entries.every((e) => e.item.isFree)).toBe(true);
+
+    const under = searchQubitLab('vault', 'under-999');
+    expect(under.entries.length).toBeGreaterThan(0);
+    expect(under.entries.every((e) => !e.item.isFree && e.item.price < 1000)).toBe(true);
+  });
+
+  it('returns zero entries cleanly for nonsense queries', () => {
+    const res = searchQubitLab('zzzzqqqxxx999');
+    expect(res.entries.length).toBe(0);
+  });
+});
+
 

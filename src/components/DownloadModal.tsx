@@ -4,10 +4,10 @@ import {
   Check,
   Download,
   Image as ImageIcon,
-  Loader2,
   ShieldCheck,
   X,
 } from 'lucide-react';
+import { QubitBouncingLoader } from './QubitBouncingLoader';
 import type { DownloadTask } from '../types/store';
 import {
   generateProductTrialImage,
@@ -178,7 +178,7 @@ export function DownloadModal({ task, onClose }: DownloadModalProps) {
                       <Check strokeWidth={2.5} className="h-3 w-3" />
                     </span>
                   ) : (
-                    <Loader2 strokeWidth={2} className="h-4 w-4 text-[#3F6212] dark:text-[#A3E635] animate-spin" />
+                    <QubitBouncingLoader size="sm" tone="lime" label="Preparing download" />
                   )}
                   <span
                     className={

@@ -710,26 +710,6 @@ async function tryDeliverSmsOtp(phoneNormalized: string, otp: string): Promise<b
   }
 }
 
-async function verifyTurnstileToken(token: string, remoteIp: string): Promise<boolean> {
-  const secret = process.env.TURNSTILE_SECRET_KEY?.trim();
-  if (!secret) return false;
-  try {
-    const body = new URLSearchParams({
-      secret,
-      response: token,
-      remoteip: remoteIp,
-    });
-    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-      method: 'POST',
-      body,
-    });
-    const data = (await res.json()) as { success?: boolean };
-    return data.success === true;
-  } catch {
-    return false;
-  }
-}
-
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
   httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
@@ -739,7 +719,7 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 
-// Security headers (relaxed script-src only for Turnstile when enabled)
+// Security headers
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -750,18 +730,14 @@ app.use((_req, res, next) => {
   if (isProduction) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
-  const hasTurnstile = Boolean(process.env.VITE_TURNSTILE_SITE_KEY?.trim());
   const scriptSrcs = ["'self'", "'unsafe-inline'"];
-  if (hasTurnstile) scriptSrcs.push('https://challenges.cloudflare.com');
   if (!isProduction) scriptSrcs.push("'unsafe-eval'");
   const connectSrcs = [
     "'self'",
     'https://fonts.googleapis.com',
     'https://fonts.gstatic.com',
   ];
-  if (hasTurnstile) connectSrcs.push('https://challenges.cloudflare.com');
   const frameSrcs = ["'self'"];
-  if (hasTurnstile) frameSrcs.push('https://challenges.cloudflare.com');
   const cspDirectives = [
     "default-src 'self'",
     "base-uri 'self'",
@@ -881,61 +857,13 @@ app.get('/api/catalog', (_req, res) => {
 });
 
 // =========================================================================
-// UNIFIED EMAIL / MOBILE 6-DIGIT OTP & PASSWORD AUTH + EASY CAPTCHA
+// UNIFIED EMAIL / MOBILE 6-DIGIT OTP & PASSWORD AUTH
 // =========================================================================
 const passwordLoginRateLimit = createRateLimiter({
   windowMs: 10 * 60 * 1000,
   maxRequests: 10,
   message: 'Too many login attempts. Please wait a few minutes and try again.',
 });
-
-function generateEasyMathChallenge(): { prompt: string; expected: string; op: string } {
-  const ops = ['+', '-', '×', '÷'] as const;
-  const op = ops[crypto.randomInt(0, ops.length)];
-  if (op === '+') {
-    const a = crypto.randomInt(1, 10);
-    const b = crypto.randomInt(1, 10);
-    return { prompt: `${a} + ${b}`, expected: String(a + b), op };
-  }
-  if (op === '-') {
-    const a = crypto.randomInt(3, 10);
-    const b = crypto.randomInt(1, a + 1);
-    return { prompt: `${a} - ${b}`, expected: String(a - b), op };
-  }
-  if (op === '×') {
-    const a = crypto.randomInt(2, 6);
-    const b = crypto.randomInt(2, 6);
-    return { prompt: `${a} × ${b}`, expected: String(a * b), op };
-  }
-  // Exact whole-number division with zero decimals (divisor 2..5, quotient 2..5)
-  const divisor = crypto.randomInt(2, 6);
-  const quotient = crypto.randomInt(2, 6);
-  const dividend = divisor * quotient;
-  return { prompt: `${dividend} ÷ ${divisor}`, expected: String(quotient), op };
-}
-
-async function verifyCaptchaSubmission(
-  challengeToken: string,
-  answer: string,
-  remoteIp: string
-): Promise<{ ok: boolean; error?: string }> {
-  // Only delegate to Turnstile when explicitly submitted as a Turnstile token
-  if (challengeToken === 'turnstile' && process.env.TURNSTILE_SECRET_KEY?.trim()) {
-    const ok = await verifyTurnstileToken(answer, remoteIp);
-    if (!ok) {
-      return { ok: false, error: 'Captcha verification failed. Please try again.' };
-    }
-    return { ok: true };
-  }
-  const challenge = verifySignedPayload<{ expected: string; exp: number }>(challengeToken);
-  if (!challenge || Date.now() > challenge.exp) {
-    return { ok: false, error: 'Captcha expired. Please solve the new challenge.' };
-  }
-  if (!timingSafeStringEqual(challenge.expected, answer.trim())) {
-    return { ok: false, error: 'Incorrect human verification answer. Please try again.' };
-  }
-  return { ok: true };
-}
 
 function issueUserSession(res: Response, user: ServerUserRecord): void {
   const now = Date.now();
@@ -951,33 +879,6 @@ function issueUserSession(res: Response, user: ServerUserRecord): void {
   setAuthCookie(res, USER_COOKIE_NAME, token, Math.floor(SESSION_TTL_MS / 1000));
 }
 
-app.get('/api/auth/captcha', (_req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  const { prompt, expected, op } = generateEasyMathChallenge();
-  const exp = Date.now() + 5 * 60 * 1000;
-  const challengeToken = signToken({ op, expected, exp });
-  res.json({
-    mode: 'math',
-    prompt,
-    challengeToken,
-  });
-});
-
-app.post('/api/auth/captcha/check', (req, res) => {
-  const challengeToken = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : '';
-  const answer = typeof req.body?.answer === 'string' ? req.body.answer.trim() : '';
-  if (!challengeToken || !answer) {
-    res.json({ correct: false });
-    return;
-  }
-  const challenge = verifySignedPayload<{ expected: string; exp: number }>(challengeToken);
-  if (!challenge || Date.now() > challenge.exp) {
-    res.json({ correct: false, expired: true });
-    return;
-  }
-  res.json({ correct: timingSafeStringEqual(challenge.expected, answer) });
-});
-
 app.post('/api/auth/send-otp', otpSendRateLimit, async (req, res) => {
   const parsed = sendOtpSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
@@ -985,13 +886,7 @@ app.post('/api/auth/send-otp', otpSendRateLimit, async (req, res) => {
     return;
   }
 
-  const { mode, contact, secondaryEmail, password, captchaChallengeId, captchaAnswer } = parsed.data;
-
-  const captchaResult = await verifyCaptchaSubmission(captchaChallengeId, captchaAnswer, req.ip || '');
-  if (!captchaResult.ok) {
-    res.status(400).json({ error: captchaResult.error });
-    return;
-  }
+  const { mode, contact, secondaryEmail, password } = parsed.data;
 
   const detected = detectContactType(contact);
   if (detected.type === 'invalid') {
@@ -1207,12 +1102,7 @@ app.post('/api/auth/login-password', passwordLoginRateLimit, async (req, res) =>
     return;
   }
 
-  const { identifier, password, captchaChallengeId, captchaAnswer } = parsed.data;
-  const captchaResult = await verifyCaptchaSubmission(captchaChallengeId, captchaAnswer, req.ip || '');
-  if (!captchaResult.ok) {
-    res.status(400).json({ error: captchaResult.error });
-    return;
-  }
+  const { identifier, password } = parsed.data;
 
   // Match by email, Indian mobile number, or @username
   const trimmed = identifier.trim();

@@ -20,6 +20,7 @@ import {
 import { matchAllSubjectKnowledge } from '../data/allSubjectKnowledgeBase';
 import { solveMathQuery } from '../utils/mathSolver';
 import { sanitizeTextInput } from '../utils/sanitize';
+import { QubitBouncingLoader } from './QubitBouncingLoader';
 
 type ReplyMode = 'hinglish' | 'english';
 type ExplanationDepth = 'concise' | 'step-by-step' | 'interview';
@@ -257,7 +258,11 @@ function SafeMessageBody({
   );
 }
 
-export function AiDoubtSolver() {
+interface AiDoubtSolverProps {
+  initialQuery?: { text: string; seq: number } | null;
+}
+
+export function AiDoubtSolver({ initialQuery = null }: AiDoubtSolverProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [mode, setMode] = useState<ReplyMode>('hinglish');
@@ -272,10 +277,20 @@ export function AiDoubtSolver() {
   const endRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const lastPrefillSeqRef = useRef<number>(0);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isLoading]);
+
+  useEffect(() => {
+    if (!initialQuery || !initialQuery.text.trim() || initialQuery.seq === lastPrefillSeqRef.current) {
+      return;
+    }
+    lastPrefillSeqRef.current = initialQuery.seq;
+    setInput(initialQuery.text);
+    window.setTimeout(() => textareaRef.current?.focus(), 140);
+  }, [initialQuery]);
 
   useEffect(() => {
     return () => {
@@ -639,8 +654,9 @@ export function AiDoubtSolver() {
                 className="flex items-center gap-3"
               >
                 <GlowingAiOrb size="sm" thinking />
-                <div className="px-4 py-3 rounded-2xl bg-[#FAFAFA] dark:bg-[#111114] border border-[#E4E4E7] dark:border-white/[0.08] text-xs font-mono text-[#52525B] dark:text-[#A1A1AA]">
-                  Thinking ({mode === 'hinglish' ? 'Hinglish' : 'English'})...
+                <div className="px-4 py-3 rounded-2xl bg-[#FAFAFA] dark:bg-[#111114] border border-[#E4E4E7] dark:border-white/[0.08] flex items-center gap-3 text-xs font-mono text-[#52525B] dark:text-[#A1A1AA]">
+                  <QubitBouncingLoader size="sm" tone="lime" label="QubitAI thinking" />
+                  <span>Thinking ({mode === 'hinglish' ? 'Hinglish' : 'English'})...</span>
                 </div>
               </motion.div>
             )}

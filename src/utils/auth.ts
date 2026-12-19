@@ -120,41 +120,6 @@ export function getActiveSession(): string | null {
   return loadCachedUserProfile()?.username ?? null;
 }
 
-export interface CaptchaChallenge {
-  mode: 'turnstile' | 'math';
-  prompt: string;
-  challengeToken: string;
-}
-
-export async function fetchCaptchaChallenge(): Promise<CaptchaChallenge | null> {
-  try {
-    const res = await fetch('/api/auth/captcha', { credentials: 'include' });
-    if (!res.ok) return null;
-    return (await res.json()) as CaptchaChallenge;
-  } catch {
-    return null;
-  }
-}
-
-export async function checkCaptchaAnswer(
-  challengeToken: string,
-  answer: string
-): Promise<boolean> {
-  try {
-    const res = await fetch('/api/auth/captcha/check', {
-      method: 'POST',
-      credentials: 'include',
-      headers: COMMON_API_HEADERS,
-      body: JSON.stringify({ challengeToken, answer }),
-    });
-    if (!res.ok) return false;
-    const data = (await res.json().catch(() => ({}))) as { correct?: boolean };
-    return data.correct === true;
-  } catch {
-    return false;
-  }
-}
-
 export interface SendOtpResponse {
   ok: boolean;
   challengeId?: string;
@@ -173,8 +138,6 @@ export async function sendOtpCode(payload: {
   webShownName?: string;
   secondaryEmail?: string;
   password?: string;
-  captchaChallengeId: string;
-  captchaAnswer: string;
 }): Promise<SendOtpResponse> {
   try {
     const res = await fetch('/api/auth/send-otp', {
@@ -230,8 +193,6 @@ export async function verifyOtpCode(
 export async function loginWithPassword(payload: {
   identifier: string;
   password: string;
-  captchaChallengeId: string;
-  captchaAnswer: string;
 }): Promise<VerifyOtpResponse> {
   try {
     const res = await fetch('/api/auth/login-password', {

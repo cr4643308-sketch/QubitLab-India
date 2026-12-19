@@ -3,9 +3,9 @@ import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
-  Loader2,
   Trash2,
 } from 'lucide-react';
+import { QubitBouncingLoader } from './QubitBouncingLoader';
 import {
   clearAllLocalQubitLabData,
   deleteMyAccountData,
@@ -206,7 +206,7 @@ export function DeleteDataPage({
             className="h-11 px-5 rounded-full bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 disabled:opacity-55 cursor-pointer transition-colors ql-focus"
           >
             {submitting ? (
-              <Loader2 strokeWidth={2} className="h-4 w-4 animate-spin" aria-hidden="true" />
+              <QubitBouncingLoader size="sm" tone="white" label="Submitting deletion request" />
             ) : (
               <Trash2 strokeWidth={2} className="h-4 w-4" aria-hidden="true" />
             )}

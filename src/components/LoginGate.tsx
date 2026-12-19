@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
@@ -10,7 +10,6 @@ import {
   Copy,
   Eye,
   EyeOff,
-  Loader2,
   Lock,
   Mail,
   ShieldCheck,
@@ -19,7 +18,7 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import { QubitLogo } from './QubitLogo';
-import { CaptchaWidget } from './CaptchaWidget';
+import { QubitBouncingLoader } from './QubitBouncingLoader';
 import { OtpDigitInput, type OtpVisualStatus } from './OtpDigitInput';
 import {
   loginWithPassword,
@@ -171,14 +170,6 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
   const [policyAccepted, setPolicyAccepted] = useState(false);
   const [ageConfirmed, setAgeConfirmed] = useState(false);
 
-  // Captcha state
-  const [captchaState, setCaptchaState] = useState({
-    verified: false,
-    challengeId: '',
-    answer: '',
-  });
-  const [captchaResetKey, setCaptchaResetKey] = useState(0);
-
   // OTP state
   const [challengeId, setChallengeId] = useState('');
   const [maskedTarget, setMaskedTarget] = useState('');
@@ -223,13 +214,6 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
     };
   }, []);
 
-  const handleCaptchaChange = useCallback(
-    (next: { verified: boolean; challengeId: string; answer: string }) => {
-      setCaptchaState(next);
-    },
-    []
-  );
-
   const triggerError = (msg: string) => {
     setError(msg);
     setShakeKey((k) => k + 1);
@@ -242,7 +226,6 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
     setError(null);
     setOtpStatus('idle');
     setAutofillPayload(null);
-    setCaptchaResetKey((k) => k + 1);
   };
 
   const handleSuggestPassword = () => {
@@ -290,24 +273,15 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
       triggerError('Enter your password.');
       return;
     }
-    if (!captchaState.verified) {
-      triggerError('Please solve the easy math check to verify you are human.');
-      return;
-    }
 
     setSubmitting(true);
     try {
       const res = await loginWithPassword({
         identifier: loginIdentifier.trim(),
         password: loginPassword,
-        captchaChallengeId: captchaState.challengeId,
-        captchaAnswer: captchaState.answer,
       });
       if (!res.ok || !res.user) {
         triggerError(res.error || 'Invalid login credentials.');
-        if (res.error?.toLowerCase().includes('captcha')) {
-          setCaptchaResetKey((k) => k + 1);
-        }
         return;
       }
       onAuthenticated(res.user, res.purchasedIds ?? [], false);
@@ -345,11 +319,6 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
       return;
     }
 
-    if (!captchaState.verified) {
-      triggerError('Please solve the easy math check to verify you are human.');
-      return;
-    }
-
     if (!policyAccepted) {
       triggerError('Please agree to the Terms of Service & Privacy Policy to continue.');
       return;
@@ -372,15 +341,10 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
             ? secondaryEmail.trim()
             : undefined,
         password: mode === 'signup' ? password : undefined,
-        captchaChallengeId: captchaState.challengeId,
-        captchaAnswer: captchaState.answer,
       });
 
       if (!res.ok || !res.challengeId) {
         triggerError(res.error || 'Could not send 6-digit OTP.');
-        if (res.error?.toLowerCase().includes('captcha')) {
-          setCaptchaResetKey((k) => k + 1);
-        }
         return;
       }
 
@@ -813,13 +777,7 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
                     )}
                   </div>
 
-                  {/* Easy Math Captcha */}
-                  <CaptchaWidget
-                    onVerifiedChange={handleCaptchaChange}
-                    resetSignal={captchaResetKey}
-                  />
-
-                  {/* Square Google / Gmail Account Chooser right below Captcha */}
+                  {/* Square Google / Gmail Account Chooser */}
                   {renderGoogleBox()}
 
                   {/* Explicit Unchecked-by-Default Consents */}
@@ -895,7 +853,6 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
                     type="submit"
                     disabled={
                       submitting ||
-                      !captchaState.verified ||
                       !passwordsMatch ||
                       password.length < 8 ||
                       !policyAccepted ||
@@ -904,7 +861,7 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
                     className="w-full h-12 min-h-[48px] rounded-full bg-[#A3E635] hover:bg-[#BEF264] text-[#09090B] text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ql-btn-primary ql-focus"
                   >
                     {submitting ? (
-                      <Loader2 strokeWidth={2.2} className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      <QubitBouncingLoader size="sm" tone="dark" label="Creating account" />
                     ) : (
                       <>
                         <span>Create Account &amp; Verify OTP</span>
@@ -996,11 +953,6 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
                         onToggleShow={() => setShowLoginPw((v) => !v)}
                       />
 
-                      <CaptchaWidget
-                        onVerifiedChange={handleCaptchaChange}
-                        resetSignal={captchaResetKey}
-                      />
-
                       {renderGoogleBox()}
 
                       {error && (
@@ -1015,11 +967,11 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
 
                       <button
                         type="submit"
-                        disabled={submitting || !captchaState.verified || !loginPassword || loginIdentifier.trim().length < 3}
+                        disabled={submitting || !loginPassword || loginIdentifier.trim().length < 3}
                         className="w-full h-12 min-h-[48px] rounded-full bg-[#A3E635] hover:bg-[#BEF264] text-[#09090B] text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ql-btn-primary ql-focus"
                       >
                         {submitting ? (
-                          <Loader2 strokeWidth={2.2} className="h-4 w-4 animate-spin" aria-hidden="true" />
+                          <QubitBouncingLoader size="sm" tone="dark" label="Logging in" />
                         ) : (
                           <>
                             <span>Login</span>
@@ -1063,11 +1015,6 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
                           )}
                         </div>
                       </div>
-
-                      <CaptchaWidget
-                        onVerifiedChange={handleCaptchaChange}
-                        resetSignal={captchaResetKey}
-                      />
 
                       {renderGoogleBox()}
 
@@ -1124,11 +1071,11 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
 
                       <button
                         type="submit"
-                        disabled={submitting || !captchaState.verified || !policyAccepted}
+                        disabled={submitting || !policyAccepted}
                         className="w-full h-12 min-h-[48px] rounded-full bg-[#A3E635] hover:bg-[#BEF264] text-[#09090B] text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer ql-btn-primary ql-focus"
                       >
                         {submitting ? (
-                          <Loader2 strokeWidth={2.2} className="h-4 w-4 animate-spin" aria-hidden="true" />
+                          <QubitBouncingLoader size="sm" tone="dark" label="Sending OTP" />
                         ) : (
                           <>
                             <span>Send 6-Digit OTP</span>
@@ -1237,7 +1184,7 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
                     <span>Verified!</span>
                   </>
                 ) : submitting || otpStatus === 'verifying' ? (
-                  <Loader2 strokeWidth={2.2} className="h-4 w-4 animate-spin" />
+                  <QubitBouncingLoader size="sm" tone="dark" label="Verifying OTP" />
                 ) : (
                   <>
                     <CheckCircle2 strokeWidth={2.2} className="h-4 w-4" aria-hidden="true" />
@@ -1257,7 +1204,6 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
                     setOtpStatus('idle');
                     setAutofillPayload(null);
                     setPreviewOtp(null);
-                    setCaptchaResetKey((k) => k + 1);
                   }}
                   className="inline-flex items-center gap-1 hover:text-[#09090B] dark:hover:text-white disabled:opacity-50 cursor-pointer"
                 >
@@ -1274,7 +1220,6 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
                     setError(null);
                     setOtpStatus('idle');
                     setAutofillPayload(null);
-                    setCaptchaResetKey((k) => k + 1);
                   }}
                   className="font-mono font-semibold text-[#3F6212] dark:text-[#A3E635] disabled:text-[#52525B] dark:disabled:text-[#71717A] disabled:cursor-not-allowed cursor-pointer ql-focus rounded-sm"
                 >

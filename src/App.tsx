@@ -5,6 +5,8 @@ import { AppSidebar } from './components/AppSidebar';
 import { QubitLogo } from './components/QubitLogo';
 import { ThemeSlideToggle } from './components/ThemeSlideToggle';
 import { UserProfilePill } from './components/UserProfilePill';
+import { NavbarSpotlightSearch } from './components/NavbarSpotlightSearch';
+import { QubitBouncingLoader } from './components/QubitBouncingLoader';
 import { HomePage } from './components/HomePage';
 import { CategoryPage } from './components/CategoryPage';
 import { PricingSection } from './components/PricingSection';
@@ -156,10 +158,13 @@ export default function App() {
     categoryName: string;
   } | null>(null);
   const [thankYouData, setThankYouData] = useState<ThankYouData | null>(null);
+  const [aiPrefill, setAiPrefill] = useState<{ text: string; seq: number } | null>(null);
+  const [isRouteLoading, setIsRouteLoading] = useState(false);
   const [consentGateOpen, setConsentGateOpen] = useState<boolean>(
     () => !hasAcceptedLegalGate()
   );
   const isThemeTransitioningRef = useRef(false);
+  const routeLoaderTimerRef = useRef<number | null>(null);
 
   // Keep floating legal consent gate synchronized across tabs and Cookie Policy reset button
   useEffect(() => {
@@ -224,11 +229,32 @@ export default function App() {
     if (window.location.hash !== targetHash) {
       window.location.hash = targetHash;
     }
+    setIsRouteLoading(true);
+    if (routeLoaderTimerRef.current) window.clearTimeout(routeLoaderTimerRef.current);
+    routeLoaderTimerRef.current = window.setTimeout(() => {
+      setIsRouteLoading(false);
+    }, 260);
     setRoute(next);
     if (next.page === 'category') {
       setCategoriesExpanded(true);
     }
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
+
+  const handleAskAiFromSearch = useCallback(
+    (query: string) => {
+      const clean = query.trim();
+      if (!clean) return;
+      setAiPrefill((prev) => ({ text: clean, seq: (prev?.seq ?? 0) + 1 }));
+      navigate({ page: 'ai-solver' });
+    },
+    [navigate]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (routeLoaderTimerRef.current) window.clearTimeout(routeLoaderTimerRef.current);
+    };
   }, []);
 
   // Redirect already-logged-in users away from /login or /signup straight to Home
@@ -432,9 +458,9 @@ export default function App() {
 
         {/* Main Workspace */}
         <div className="flex-1 min-w-0 flex flex-col gap-4">
-          {/* Clean Top Bar */}
-          <header className="sticky top-4 z-30 h-14 px-4 sm:px-5 rounded-2xl bg-[#FAFAFA]/95 dark:bg-[#111114]/95 border border-[#E4E4E7] dark:border-white/[0.08] shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none flex items-center justify-between gap-4 transition-colors duration-200">
-            <div className="flex items-center gap-3 min-w-0">
+          {/* Clean Top Bar with Center Lift Glass Search Bar */}
+          <header className="sticky top-4 z-30 h-14 px-3 sm:px-5 rounded-2xl bg-[#FAFAFA]/95 dark:bg-[#111114]/95 border border-[#E4E4E7] dark:border-white/[0.08] shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none flex items-center justify-between gap-2 sm:gap-4 transition-colors duration-200">
+            <div className="flex items-center gap-2 sm:gap-3 shrink-0 min-w-0">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
@@ -450,15 +476,19 @@ export default function App() {
                   onClick={() => navigate({ page: 'home' })}
                   className="cursor-pointer ql-focus rounded-lg"
                 >
-                  <QubitLogo size="sm" />
+                  <QubitLogo size="sm" showWordmark={false} />
                 </button>
               </div>
 
-              <div className="hidden lg:flex items-center gap-2 text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] truncate">
-                <span className="font-semibold text-[#09090B] dark:text-white">
+              <div className="hidden lg:flex items-center gap-2 text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] max-w-[200px] truncate">
+                <button
+                  type="button"
+                  onClick={() => navigate({ page: 'home' })}
+                  className="font-semibold text-[#09090B] dark:text-white cursor-pointer whitespace-nowrap shrink-0 ql-focus rounded-sm"
+                >
                   QubitLab
-                </span>
-                <span aria-hidden="true" className="text-[#A1A1AA] dark:text-white/25">
+                </button>
+                <span aria-hidden="true" className="text-[#A1A1AA] dark:text-white/25 shrink-0">
                   /
                 </span>
                 <span className="truncate text-[#52525B] dark:text-[#D4D4D8]">
@@ -467,7 +497,13 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            {/* Center Navbar "Lift" Glass Search Bar + Spotlight Dim */}
+            <NavbarSpotlightSearch
+              onNavigate={navigate}
+              onAskAi={handleAskAiFromSearch}
+            />
+
+            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
               <ThemeSlideToggle theme={theme} onToggle={handleToggleTheme} />
 
               {!currentUser ? (
@@ -489,6 +525,22 @@ export default function App() {
               )}
             </div>
           </header>
+
+          {/* Route Transition Bouncing Dots Bar */}
+          <AnimatePresence>
+            {isRouteLoading && (
+              <motion.div
+                key="route-loader-pill"
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.16 }}
+                className="fixed top-20 left-1/2 -translate-x-1/2 z-40 pointer-events-none px-4 py-2 rounded-full bg-white/90 dark:bg-[#111114]/90 backdrop-blur-lg border border-[#E4E4E7] dark:border-[#A3E635]/30 shadow-lg flex items-center gap-2"
+              >
+                <QubitBouncingLoader size="sm" tone="lime" label="Loading page" />
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Route Views */}
           <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 focus:outline-none">
@@ -533,7 +585,9 @@ export default function App() {
 
                 {route.page === 'code-lab' && <CodeRunnerApp theme={theme} />}
 
-                {route.page === 'ai-solver' && <AiDoubtSolver />}
+                {route.page === 'ai-solver' && (
+                  <AiDoubtSolver initialQuery={aiPrefill} />
+                )}
 
                 {route.page === 'support' && (
                   <SupportPage

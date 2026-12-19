@@ -10,11 +10,11 @@ import {
   Copy,
   Download,
   ExternalLink,
-  Loader2,
   ShieldCheck,
   Tag,
   X,
 } from 'lucide-react';
+import { QubitBouncingLoader } from './QubitBouncingLoader';
 import type {
   PaymentMethodId,
   Product,
@@ -424,7 +424,7 @@ export function UpiCheckoutModal({
                 exit={{ opacity: 0, y: -6 }}
                 className="py-14 flex flex-col items-center justify-center gap-3 text-center"
               >
-                <Loader2 strokeWidth={2.2} className="h-8 w-8 animate-spin text-[#3F6212] dark:text-[#A3E635]" aria-hidden="true" />
+                <QubitBouncingLoader size="lg" tone="lime" label="Locking order price and generating UPI QR" />
                 <p className="text-xs font-mono text-[#52525B] dark:text-[#A1A1AA]">
                   Locking order price &amp; generating UPI QR...
                 </p>
@@ -833,7 +833,7 @@ export function UpiCheckoutModal({
                     className="absolute inset-0 rounded-full border-2 border-[#A3E635]"
                   />
                   <span className="h-12 w-12 rounded-full bg-[#A3E635]/15 border border-[#A3E635] flex items-center justify-center">
-                    <Loader2 strokeWidth={2.2} className="h-6 w-6 animate-spin text-[#3F6212] dark:text-[#A3E635]" aria-hidden="true" />
+                    <QubitBouncingLoader size="sm" tone="lime" label="Checking UTR safely" />
                   </span>
                 </div>
                 <div>

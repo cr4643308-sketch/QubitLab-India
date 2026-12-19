@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { motion } from 'motion/react';
-import { AlertCircle, Check, Clock, Copy, Headset, Loader2, Mail, MapPin, Percent, ShieldCheck } from 'lucide-react';
+import { AlertCircle, Check, Clock, Copy, Headset, Mail, MapPin, Percent, ShieldCheck } from 'lucide-react';
 import { NeonStatusPill } from './NeonStatusPill';
+import { QubitBouncingLoader } from './QubitBouncingLoader';
 import { getAuthHeaders } from '../utils/auth';
 import { sanitizeTextInput } from '../utils/sanitize';
 
@@ -199,7 +200,7 @@ export function SupportPage({ activeUser, onNavigate }: SupportPageProps) {
                 disabled={submitting || !consentChecked}
                 className="h-11 px-6 rounded-full bg-[#A3E635] hover:bg-[#BEF264] text-[#09090B] text-sm font-bold inline-flex items-center gap-2 disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer active:scale-[0.98] transition-all ql-focus"
               >
-                {submitting && <Loader2 strokeWidth={2} className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                {submitting && <QubitBouncingLoader size="sm" tone="dark" label="Sending message" />}
                 <span>Send Message</span>
               </button>
 

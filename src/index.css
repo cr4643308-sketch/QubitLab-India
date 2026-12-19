@@ -498,6 +498,104 @@ button.rounded-full:not(:disabled):not(.ql-btn-primary):not(.ql-btn-secondary):n
   );
 }
 
+/* Global 60fps Bouncing Dots Loader with squash-and-stretch */
+@keyframes qlDotBounce {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1.06, 0.92);
+    opacity: 0.78;
+  }
+  18% {
+    transform: translate3d(0, -1px, 0) scale(0.95, 1.08);
+    opacity: 0.95;
+  }
+  44% {
+    transform: translate3d(0, -8px, 0) scale(1, 1);
+    opacity: 1;
+  }
+  72% {
+    transform: translate3d(0, 0, 0) scale(1.08, 0.88);
+    opacity: 0.9;
+  }
+}
+
+.ql-bouncing-dot {
+  will-change: transform, opacity;
+  animation: qlDotBounce 1.05s ease-in-out infinite;
+}
+
+/* Navbar "Lift" Glassmorphic Pill Search Bar */
+.ql-search-glass {
+  background-color: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  border: 1px solid #E4E4E7;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 2px 10px -4px rgba(9, 9, 11, 0.08);
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.24s ease,
+    border-color 0.2s ease,
+    background-color 0.2s ease;
+}
+
+.ql-search-glass:hover,
+.ql-search-glass-active {
+  transform: translate3d(0, -2px, 0) scale(1.015);
+  border-color: #A3E635;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 12px 28px -10px rgba(9, 9, 11, 0.16),
+    0 0 0 3px rgba(163, 230, 53, 0.24);
+}
+
+.dark .ql-search-glass {
+  background-color: rgba(17, 17, 20, 0.8);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  border: 1px solid rgba(163, 230, 53, 0.3);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 4px 16px -6px rgba(0, 0, 0, 0.72);
+}
+
+.dark .ql-search-glass:hover,
+.dark .ql-search-glass-active {
+  border-color: #A3E635;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 14px 32px -10px rgba(0, 0, 0, 0.88),
+    0 0 0 3px rgba(163, 230, 53, 0.2),
+    0 0 22px -6px rgba(163, 230, 53, 0.32);
+}
+
+.ql-search-bubble {
+  background: radial-gradient(circle at 30% 25%, rgba(255, 255, 255, 0.95), rgba(244, 244, 245, 0.9));
+  border: 1px solid #E4E4E7;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.9), 0 1px 3px rgba(9, 9, 11, 0.08);
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.dark .ql-search-bubble {
+  background: radial-gradient(circle at 30% 25%, rgba(255, 255, 255, 0.14), rgba(17, 17, 20, 0.9));
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.16);
+}
+
+.ql-search-bubble-active {
+  background: radial-gradient(circle at 30% 25%, #ECFCCB, #A3E635);
+  border-color: #84CC16;
+  color: #09090B;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.75), 0 0 14px rgba(163, 230, 53, 0.45);
+}
+
+.dark .ql-search-bubble-active {
+  background: radial-gradient(circle at 30% 25%, #BEF264, #A3E635);
+  border-color: #A3E635;
+  color: #09090B;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.6), 0 0 16px rgba(163, 230, 53, 0.5);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -508,7 +606,8 @@ button.rounded-full:not(:disabled):not(.ql-btn-primary):not(.ql-btn-secondary):n
   .ql-liquid-blob-a,
   .ql-liquid-blob-b,
   .ql-liquid-blob-c,
-  .ql-conic-glow-layer {
+  .ql-conic-glow-layer,
+  .ql-bouncing-dot {
     animation: none !important;
   }
 }

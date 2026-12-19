@@ -159,15 +159,11 @@ export const sendOtpSchema = z.object({
   webShownName: z.string().trim().max(40).optional().default(''),
   secondaryEmail: z.string().trim().max(120).optional().default(''),
   password: z.string().max(128).optional().default(''),
-  captchaChallengeId: z.string().trim().min(1).max(300),
-  captchaAnswer: z.string().trim().min(1, 'Please solve the math verification check.').max(1200),
 });
 
 export const passwordLoginSchema = z.object({
   identifier: z.string().trim().min(3, 'Enter your username, email, or mobile number.').max(120),
   password: z.string().min(1, 'Enter your password.').max(128),
-  captchaChallengeId: z.string().trim().min(1).max(300),
-  captchaAnswer: z.string().trim().min(1, 'Please solve the math verification check.').max(1200),
 });
 
 export const setPasswordSchema = z
