@@ -1,18 +1,25 @@
-import { getAuthHeaders, getAuthToken } from './auth';
+import type { PaymentMethodId, UpiOrder } from '../types/store';
+import { COMMON_API_HEADERS, getAuthHeaders } from './auth';
 
-export interface CheckoutVerificationResult {
+export interface CreateOrderResult {
   ok: boolean;
-  productIds?: string[];
-  finalPrice?: number;
-  discountPercent?: number;
+  alreadyOwned?: boolean;
+  pendingVerification?: boolean;
+  order?: UpiOrder | null;
+  error?: string;
+}
+
+export interface SubmitUtrResult {
+  ok: boolean;
+  order?: UpiOrder;
   error?: string;
 }
 
 export async function fetchServerPurchases(): Promise<string[]> {
-  if (!getAuthToken()) return [];
   try {
     const res = await fetch('/api/purchases', {
       method: 'GET',
+      credentials: 'include',
       headers: getAuthHeaders(),
     });
     if (!res.ok) return [];
@@ -25,50 +32,86 @@ export async function fetchServerPurchases(): Promise<string[]> {
   }
 }
 
-export async function verifyCheckoutOnServer(
-  productId: string,
-  method: string,
-  referralCode: string
-): Promise<CheckoutVerificationResult> {
-  if (!getAuthToken()) {
-    return { ok: false, error: 'Please sign in before purchasing a pack.' };
-  }
+export async function fetchMyOrders(): Promise<UpiOrder[]> {
   try {
-    const res = await fetch('/api/checkout/verify', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getAuthHeaders(),
-      },
-      body: JSON.stringify({ productId, method, referralCode }),
+    const res = await fetch('/api/upi/my-orders', {
+      method: 'GET',
+      credentials: 'include',
+      headers: getAuthHeaders(),
     });
-    const data = (await res.json().catch(() => ({}))) as {
-      ok?: boolean;
-      productIds?: string[];
-      finalPrice?: number;
-      discountPercent?: number;
-      error?: string;
-    };
-
-    if (!res.ok || !data.ok) {
-      return { ok: false, error: data.error || 'Could not verify payment.' };
-    }
-    return {
-      ok: true,
-      productIds: Array.isArray(data.productIds) ? data.productIds : [],
-      finalPrice: data.finalPrice,
-      discountPercent: data.discountPercent,
-    };
+    if (!res.ok) return [];
+    const data = (await res.json().catch(() => ({}))) as { orders?: UpiOrder[] };
+    return Array.isArray(data.orders) ? data.orders : [];
   } catch {
-    return { ok: false, error: 'Network error while verifying payment.' };
+    return [];
+  }
+}
+
+export async function createUpiOrder(payload: {
+  productId: string;
+  referralCode: string;
+  method: PaymentMethodId;
+  idempotencyKey: string;
+}): Promise<CreateOrderResult> {
+  try {
+    const res = await fetch('/api/upi/create-order', {
+      method: 'POST',
+      credentials: 'include',
+      headers: COMMON_API_HEADERS,
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as CreateOrderResult;
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || 'Could not create UPI order.' };
+    }
+    return data;
+  } catch {
+    return { ok: false, error: 'Network error while creating payment order.' };
+  }
+}
+
+export async function fetchOrderStatus(orderId: string): Promise<UpiOrder | null> {
+  try {
+    const res = await fetch(`/api/upi/orders/${encodeURIComponent(orderId)}`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: getAuthHeaders(),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => ({}))) as { order?: UpiOrder };
+    return data.order ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function submitOrderUtr(payload: {
+  orderId: string;
+  utr: string;
+  method?: PaymentMethodId;
+}): Promise<SubmitUtrResult> {
+  try {
+    const res = await fetch('/api/upi/submit-utr', {
+      method: 'POST',
+      credentials: 'include',
+      headers: COMMON_API_HEADERS,
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as SubmitUtrResult;
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || 'Could not submit UTR.', order: data.order };
+    }
+    return data;
+  } catch {
+    return { ok: false, error: 'Network error while submitting UTR.' };
   }
 }
 
 export async function verifyDownloadAuthorized(productId: string): Promise<boolean> {
-  if (!getAuthToken()) return false;
   try {
     const res = await fetch(`/api/downloads/${encodeURIComponent(productId)}`, {
       method: 'GET',
+      credentials: 'include',
       headers: getAuthHeaders(),
     });
     if (!res.ok) return false;

@@ -124,12 +124,12 @@ export function DownloadModal({ task, onClose }: DownloadModalProps) {
           onClick={onClose}
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 10 }}
+            initial={{ opacity: 0, scale: 0.9, y: 16 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 8 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ opacity: 0, scale: 0.92, y: 12 }}
+            transition={{ type: 'spring', stiffness: 320, damping: 26 }}
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-md rounded-2xl bg-white dark:bg-[#111114] border border-[#E4E4E7] dark:border-white/[0.12] p-6 shadow-2xl space-y-5"
+            className="relative w-full max-w-md rounded-3xl bg-white dark:bg-[#111114] border border-[#E4E4E7] dark:border-white/[0.12] p-6 ql-floating-modal space-y-5"
           >
             <button
               type="button"
@@ -147,7 +147,7 @@ export function DownloadModal({ task, onClose }: DownloadModalProps) {
                     strokeWidth={1.75}
                     className={`h-5 w-5 ${
                       completed
-                        ? 'text-[#65A30D] dark:text-[#A3E635]'
+                        ? 'text-[#3F6212] dark:text-[#A3E635]'
                         : 'text-[#09090B] dark:text-white'
                     }`}
                   />
@@ -178,12 +178,12 @@ export function DownloadModal({ task, onClose }: DownloadModalProps) {
                       <Check strokeWidth={2.5} className="h-3 w-3" />
                     </span>
                   ) : (
-                    <Loader2 strokeWidth={2} className="h-4 w-4 text-[#65A30D] dark:text-[#A3E635] animate-spin" />
+                    <Loader2 strokeWidth={2} className="h-4 w-4 text-[#3F6212] dark:text-[#A3E635] animate-spin" />
                   )}
                   <span
                     className={
                       completed
-                        ? 'text-[#65A30D] dark:text-[#A3E635] font-semibold'
+                        ? 'text-[#3F6212] dark:text-[#A3E635] font-semibold'
                         : ''
                     }
                   >
@@ -243,7 +243,7 @@ export function DownloadModal({ task, onClose }: DownloadModalProps) {
                   <button
                     type="button"
                     onClick={handleSaveAgain}
-                    className="flex-1 h-10 rounded-full bg-[#A3E635] hover:bg-[#BEF264] text-[#09090B] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition-all"
+                    className="flex-1 h-10 rounded-full bg-[#A3E635] hover:bg-[#BEF264] text-[#09090B] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ql-btn-primary ql-focus"
                   >
                     <Download strokeWidth={2} className="h-3.5 w-3.5" />
                     <span>Save Again</span>
@@ -251,7 +251,7 @@ export function DownloadModal({ task, onClose }: DownloadModalProps) {
                   <button
                     type="button"
                     onClick={onClose}
-                    className="h-10 px-5 rounded-full border border-[#D4D4D8] dark:border-white/20 text-[#09090B] dark:text-white text-xs font-semibold cursor-pointer"
+                    className="h-10 px-5 rounded-full border border-[#D4D4D8] dark:border-white/20 text-[#09090B] dark:text-white text-xs font-semibold cursor-pointer ql-btn-secondary ql-focus"
                   >
                     Done
                   </button>

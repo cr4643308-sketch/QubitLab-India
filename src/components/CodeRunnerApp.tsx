@@ -159,7 +159,7 @@ export function CodeRunnerApp({ theme }: CodeRunnerAppProps) {
   return (
     <div className="space-y-6 pb-8">
       <div className="space-y-2">
-        <span className="font-mono text-xs text-[#65A30D] dark:text-[#A3E635] font-medium">
+        <span className="font-mono text-xs text-[#3F6212] dark:text-[#A3E635] font-semibold">
           Code Lab · Free forever
         </span>
         <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-[-0.03em] leading-[1.08] text-[#09090B] dark:text-white">
@@ -174,7 +174,7 @@ export function CodeRunnerApp({ theme }: CodeRunnerAppProps) {
         {/* Clean Toolbar */}
         <div className="px-4 py-3 bg-white dark:bg-[#09090B] border-b border-[#E4E4E7] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 font-mono text-xs font-medium text-[#09090B] dark:text-[#D4D4D8]">
-            <Terminal strokeWidth={1.75} className="h-4 w-4 text-[#65A30D] dark:text-[#A3E635]" />
+            <Terminal strokeWidth={1.75} className="h-4 w-4 text-[#3F6212] dark:text-[#A3E635]" aria-hidden="true" />
             <span>workspace / {activeTab}</span>
           </div>
 
@@ -343,7 +343,7 @@ export function CodeRunnerApp({ theme }: CodeRunnerAppProps) {
               <span>
                 {activeTab === 'python' ? 'Console output' : 'Live preview'}
               </span>
-              <span className="text-[11px] font-semibold text-[#65A30D] dark:text-[#A3E635]">
+              <span className="text-[11px] font-semibold text-[#3F6212] dark:text-[#A3E635]">
                 Auto-saved
               </span>
             </div>

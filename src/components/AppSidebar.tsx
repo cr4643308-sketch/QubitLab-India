@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
@@ -85,6 +85,15 @@ export function AppSidebar({
     }
     return counts;
   }, []);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseMobile();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen, onCloseMobile]);
 
   const handleSelect = (next: AppRoute, isMobile: boolean) => {
     onNavigate(next);
@@ -200,8 +209,8 @@ export function AppSidebar({
                       strokeWidth={1.75}
                       className={`relative h-[17px] w-[17px] transition-colors duration-150 ${
                         active
-                          ? 'text-[#65A30D] dark:text-[#A3E635]'
-                          : 'text-[#52525B] dark:text-[#A1A1AA] group-hover:text-[#65A30D] dark:group-hover:text-[#A3E635]'
+                          ? 'text-[#3F6212] dark:text-[#A3E635]'
+                          : 'text-[#52525B] dark:text-[#A1A1AA] group-hover:text-[#3F6212] dark:group-hover:text-[#A3E635]'
                       }`}
                     />
                   </span>
@@ -260,8 +269,8 @@ export function AppSidebar({
                   strokeWidth={1.75}
                   className={`h-[17px] w-[17px] transition-colors ${
                     route.page === 'category'
-                      ? 'text-[#65A30D] dark:text-[#A3E635]'
-                      : 'text-[#52525B] dark:text-[#A1A1AA] group-hover:text-[#65A30D] dark:group-hover:text-[#A3E635]'
+                      ? 'text-[#3F6212] dark:text-[#A3E635]'
+                      : 'text-[#52525B] dark:text-[#A1A1AA] group-hover:text-[#3F6212] dark:group-hover:text-[#A3E635]'
                   }`}
                 />
               </span>
@@ -361,8 +370,8 @@ export function AppSidebar({
                               strokeWidth={1.75}
                               className={`relative h-[18px] w-[18px] transition-colors duration-150 ${
                                 active
-                                  ? 'text-[#65A30D] dark:text-[#A3E635]'
-                                  : 'text-[#52525B] dark:text-[#A1A1AA] group-hover:text-[#65A30D] dark:group-hover:text-[#A3E635]'
+                                  ? 'text-[#3F6212] dark:text-[#A3E635]'
+                                  : 'text-[#52525B] dark:text-[#A1A1AA] group-hover:text-[#3F6212] dark:group-hover:text-[#A3E635]'
                               }`}
                             />
                           </span>
@@ -381,7 +390,7 @@ export function AppSidebar({
                           </span>
                           <ChevronRight
                             strokeWidth={2}
-                            className="absolute right-0.5 h-3.5 w-3.5 text-[#65A30D] dark:text-[#A3E635] opacity-0 -translate-x-1 transition-all duration-150 group-hover:opacity-100 group-hover:translate-x-0"
+                            className="absolute right-0.5 h-3.5 w-3.5 text-[#3F6212] dark:text-[#A3E635] opacity-0 -translate-x-1 transition-all duration-150 group-hover:opacity-100 group-hover:translate-x-0"
                           />
                         </span>
                       </motion.button>

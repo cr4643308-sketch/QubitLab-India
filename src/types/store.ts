@@ -72,7 +72,83 @@ export type AppRoute =
   | { page: 'ai-solver' }
   | { page: 'support' }
   | { page: 'login' }
+  | { page: 'privacy' }
+  | { page: 'terms' }
+  | { page: 'refund-policy' }
+  | { page: 'cookie-policy' }
+  | { page: 'delete-data' }
+  | { page: 'thank-you' }
+  | { page: 'not-found' }
+  | { page: 'admin-payments' }
   | { page: 'category'; categoryId: string };
+
+export interface UserProfile {
+  id: string;
+  username: string;
+  webShownName: string;
+  email?: string;
+  phone?: string;
+  role: 'student';
+  purchasedItems?: string[];
+  createdAt?: string;
+}
+
+export type OrderStatus =
+  | 'CREATED'
+  | 'PENDING_VERIFICATION'
+  | 'VERIFIED'
+  | 'REJECTED'
+  | 'EXPIRED';
+
+export type PaymentMethodId = 'phonepe' | 'paytm' | 'gpay' | 'upi';
+
+export interface UpiOrder {
+  orderId: string;
+  userId: string;
+  username: string;
+  webShownName: string;
+  productId: string;
+  productTitle: string;
+  categoryName: string;
+  basePrice: number;
+  discountPercent: number;
+  lockedAmount: number;
+  referralCode: string;
+  upiId: string;
+  payeeName: string;
+  upiDeepLink: string;
+  status: OrderStatus;
+  utr: string | null;
+  paymentMethod: PaymentMethodId;
+  idempotencyKey: string;
+  createdAt: string;
+  expiresAt: number;
+  updatedAt: string;
+}
+
+export interface UpiAccountConfig {
+  id: string;
+  upiId: string;
+  label: string;
+  active: boolean;
+}
+
+export interface ThankYouData {
+  kind: 'purchase' | 'pending' | 'signup';
+  title: string;
+  subtitle: string;
+  username?: string;
+  webShownName?: string;
+  orderId?: string;
+  utr?: string | null;
+  orderStatus?: OrderStatus;
+  product?: Product;
+  categoryName?: string;
+  paymentMethodLabel?: string;
+  finalPrice?: number;
+  discountPercent?: number;
+  referralCode?: string;
+}
 
 export interface CodeRunnerSettings {
   accent: 'purple' | 'blue' | 'green' | 'yellow' | 'red';

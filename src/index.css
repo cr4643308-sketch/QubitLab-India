@@ -174,10 +174,19 @@
   background: rgba(163, 230, 53, 0.65);
 }
 
-/* Accessible lime focus ring utility */
-.ql-focus:focus-visible {
+/* Accessible lime focus ring utility & global keyboard focus-visible indicator */
+.ql-focus:focus-visible,
+:is(a, button, input, textarea, select, [role="button"], [role="switch"], [role="checkbox"]):focus-visible {
+  outline: 2px solid #3F6212;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(163, 230, 53, 0.35);
+}
+
+.dark .ql-focus:focus-visible,
+.dark :is(a, button, input, textarea, select, [role="button"], [role="switch"], [role="checkbox"]):focus-visible {
   outline: 2px solid #A3E635;
   outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(163, 230, 53, 0.22);
 }
 
 /* Native GPU View Transition rules: disable default crossfade for crisp clip-path sweep */
@@ -202,6 +211,137 @@ html.ql-theme-snap *::before,
 html.ql-theme-snap *::after {
   transition-duration: 0s !important;
   transition-delay: 0s !important;
+}
+
+/* Glossy floating micro-bubbles around hero 3D logo stage */
+@keyframes qlBubbleBob {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(0, -10px, 0) scale(1.12);
+    opacity: 1;
+  }
+}
+
+.ql-micro-bubble {
+  background: radial-gradient(circle at 32% 30%, rgba(255, 255, 255, 0.9) 0%, rgba(190, 242, 100, 0.45) 38%, rgba(163, 230, 53, 0.14) 100%);
+  border: 1px solid rgba(101, 163, 13, 0.55);
+  box-shadow: 0 2px 8px rgba(163, 230, 53, 0.25);
+  animation: qlBubbleBob 4.5s ease-in-out infinite;
+}
+
+.dark .ql-micro-bubble {
+  background: radial-gradient(circle at 32% 30%, rgba(255, 255, 255, 0.85) 0%, rgba(163, 230, 53, 0.38) 42%, rgba(163, 230, 53, 0.08) 100%);
+  border: 1px solid rgba(163, 230, 53, 0.65);
+  box-shadow: 0 0 12px rgba(163, 230, 53, 0.4);
+}
+
+@keyframes qlMiniLogoGlow {
+  0%, 100% {
+    box-shadow: 0 0 10px rgba(163, 230, 53, 0.22), inset 0 1px 6px rgba(163, 230, 53, 0.14);
+  }
+  50% {
+    box-shadow: 0 0 18px rgba(163, 230, 53, 0.42), inset 0 1px 8px rgba(190, 242, 100, 0.24);
+  }
+}
+
+.ql-logo-breathe {
+  animation: qlMiniLogoGlow 3.4s ease-in-out infinite;
+}
+
+/* Global Bubbly & Floating Design System */
+.ql-btn-primary {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.52),
+    0 6px 18px -6px rgba(163, 230, 53, 0.45);
+  transition:
+    transform 0.24s cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 0.22s ease,
+    background-color 0.18s ease,
+    opacity 0.18s ease;
+}
+
+.ql-btn-primary:hover:not(:disabled) {
+  transform: translateY(-2px) scale(1.02);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.68),
+    0 12px 26px -8px rgba(163, 230, 53, 0.58),
+    0 0 0 1px rgba(163, 230, 53, 0.35);
+}
+
+.ql-btn-primary:active:not(:disabled) {
+  transform: translateY(0) scale(0.96);
+  box-shadow:
+    inset 0 1px 2px rgba(9, 9, 11, 0.16),
+    0 3px 10px -4px rgba(163, 230, 53, 0.38);
+}
+
+.ql-btn-secondary {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  transition:
+    transform 0.24s cubic-bezier(0.34, 1.56, 0.64, 1),
+    border-color 0.18s ease,
+    box-shadow 0.22s ease,
+    background-color 0.18s ease;
+}
+
+.dark .ql-btn-secondary {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.ql-btn-secondary:hover:not(:disabled) {
+  transform: translateY(-1.5px) scale(1.015);
+  border-color: #A3E635;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 8px 20px -10px rgba(9, 9, 11, 0.16),
+    0 0 0 1px rgba(163, 230, 53, 0.22);
+}
+
+.dark .ql-btn-secondary:hover:not(:disabled) {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 10px 24px -10px rgba(0, 0, 0, 0.65),
+    0 0 18px -8px rgba(163, 230, 53, 0.3);
+}
+
+.ql-btn-secondary:active:not(:disabled) {
+  transform: translateY(0) scale(0.96);
+}
+
+.ql-floating-modal {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 24px 64px -18px rgba(9, 9, 11, 0.24),
+    0 8px 22px -8px rgba(9, 9, 11, 0.08),
+    0 0 0 1px rgba(163, 230, 53, 0.12);
+}
+
+.dark .ql-floating-modal {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 28px 72px -18px rgba(0, 0, 0, 0.82),
+    0 0 42px -18px rgba(163, 230, 53, 0.26);
+}
+
+/* Tactile spring lift & glossy micro-highlight across pill buttons */
+button.rounded-full:not(:disabled):not(.ql-btn-primary):not(.ql-btn-secondary):not([role="radio"]):not([role="switch"]) {
+  transition:
+    transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 0.2s ease,
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease;
+}
+
+button.rounded-full:not(:disabled):not(.ql-btn-primary):not(.ql-btn-secondary):not([role="radio"]):not([role="switch"]):hover {
+  transform: translateY(-1px) scale(1.015);
+}
+
+button.rounded-full:not(:disabled):not(.ql-btn-primary):not(.ql-btn-secondary):not([role="radio"]):not([role="switch"]):active {
+  transform: translateY(0) scale(0.96);
 }
 
 @media (prefers-reduced-motion: reduce) {

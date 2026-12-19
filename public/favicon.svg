@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <defs>
+    <linearGradient id="lime" x1="18" y1="14" x2="104" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ECFCCB" />
+      <stop offset="30%" stop-color="#BEF264" />
+      <stop offset="70%" stop-color="#A3E635" />
+      <stop offset="100%" stop-color="#65A30D" />
+    </linearGradient>
+    <linearGradient id="pin" x1="62" y1="30" x2="36" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="40%" stop-color="#D9F99D" />
+      <stop offset="100%" stop-color="#A3E635" />
+    </linearGradient>
+  </defs>
+  <rect width="120" height="120" rx="28" fill="#09090B" />
+  <rect x="2" y="2" width="116" height="116" rx="26" stroke="#A3E635" stroke-opacity="0.45" stroke-width="4" />
+  <path d="M66 36 C74 39, 80 43, 83 48" stroke="#FFFFFF" stroke-width="8.5" stroke-linecap="round" />
+  <path d="M50 61 L36 69 L50 77" stroke="#FFFFFF" stroke-width="8.6" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M68 57 L81 64 L81 78 L68 85" stroke="#FFFFFF" stroke-width="8.6" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M60 14 L96 34.5 C99 36.2 101 39.5 101 43 V77 C101 80.5 99 83.8 96 85.5 L64 103.8 C61.5 105.2 58.5 105.2 56 103.8 L24 85.5 C21 83.8 19 80.5 19 77 V43 C19 39.5 21 36.2 24 34.5 L56 16.2 C57.2 15.5 58.6 14.8 60 14 Z" stroke="url(#lime)" stroke-width="9.5" stroke-linejoin="round" />
+  <path d="M21 38 L60 60 L99 38 M60 60 V104" stroke="url(#lime)" stroke-width="8.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M60 35 L43 52 C40.5 54.5 39 57.5 39 60.5" stroke="url(#pin)" stroke-width="9.5" stroke-linecap="round" />
+  <circle cx="60" cy="35" r="8.6" fill="url(#pin)" />
+</svg>

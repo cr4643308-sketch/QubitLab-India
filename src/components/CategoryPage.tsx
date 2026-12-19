@@ -18,6 +18,7 @@ interface CategoryPageProps {
   categoryId: string;
   progressMap: Record<string, boolean>;
   purchasedIds: string[];
+  pendingProductIds?: string[];
   onToggleProgress: (productId: string) => void;
   onBuyProduct: (product: Product, categoryName: string) => void;
   onBackHome: () => void;
@@ -28,6 +29,7 @@ export function CategoryPage({
   categoryId,
   progressMap,
   purchasedIds,
+  pendingProductIds = [],
   onToggleProgress,
   onBuyProduct,
   onBackHome,
@@ -138,6 +140,7 @@ export function CategoryPage({
         {products.map((product, idx) => {
           const isDone = Boolean(progressMap[product.id]);
           const isUnlocked = purchasedIds.includes(product.id);
+          const isPending = !isUnlocked && pendingProductIds.includes(product.id);
 
           return (
             <motion.article
@@ -152,7 +155,7 @@ export function CategoryPage({
                 delay: Math.min((idx % 3) * 0.045, 0.18),
               }}
               className={`group rounded-2xl p-6 ql-card flex flex-col justify-between gap-6 ${
-                isUnlocked ? '!border-[#A3E635]' : ''
+                isUnlocked ? '!border-[#A3E635]' : isPending ? '!border-[#A3E635]/60' : ''
               }`}
             >
               <div className="space-y-4">
@@ -165,6 +168,8 @@ export function CategoryPage({
                     <span className="ql-micro-pill">Notes</span>
                     {isUnlocked ? (
                       <NeonStatusPill variant="done" label="Unlocked" />
+                    ) : isPending ? (
+                      <NeonStatusPill variant="review" label="Pending" />
                     ) : isDone ? (
                       <NeonStatusPill variant="review" label="Saved" />
                     ) : null}
@@ -186,7 +191,10 @@ export function CategoryPage({
                   <span className="font-mono text-lg font-bold text-[#09090B] dark:text-white tabular-nums block leading-none">
                     {formatINR(product.price)}
                   </span>
-                  <span className="mt-1.5 inline-block ql-micro-pill">
+                  <span className="mt-1 block text-[10.5px] font-medium text-[#3F6212] dark:text-[#A3E635]">
+                    0% Fee · No hidden charges
+                  </span>
+                  <span className="mt-1 inline-block ql-micro-pill">
                     {product.format}
                   </span>
                 </div>
@@ -214,6 +222,14 @@ export function CategoryPage({
                     >
                       <Download strokeWidth={2} className="h-3.5 w-3.5" />
                       <span>Download File</span>
+                    </button>
+                  ) : isPending ? (
+                    <button
+                      type="button"
+                      onClick={() => onBuyProduct(product, category.name)}
+                      className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full border border-[#A3E635] bg-[#A3E635]/12 text-[#3F6212] dark:text-[#A3E635] text-xs font-bold whitespace-nowrap cursor-pointer active:scale-[0.98] transition-all ql-focus"
+                    >
+                      <span>View Status</span>
                     </button>
                   ) : (
                     <button

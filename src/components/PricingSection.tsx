@@ -38,10 +38,10 @@ export function PricingSection({ onSelectPlan }: PricingSectionProps) {
     },
     {
       name: 'Pro Vault',
-      tagline: 'Everything most students need for college and placements.',
+      tagline: 'Structured packs built for college exams, vivas, and interview prep.',
       price: billing === 'onetime' ? '₹1,499' : '₹1,199',
-      oldPrice: billing === 'bundle' ? '₹1,499' : '₹3,999',
-      sublabel: billing === 'onetime' ? 'Launch price · One-time' : 'Group / hostel pass',
+      oldPrice: billing === 'bundle' ? '₹1,499' : undefined,
+      sublabel: billing === 'onetime' ? 'One-time · 0% Gateway Fee' : 'Group / hostel pass',
       highlighted: true,
       badge: 'Recommended',
       icon: Sparkles,
@@ -93,7 +93,7 @@ export function PricingSection({ onSelectPlan }: PricingSectionProps) {
         </h1>
 
         <p className="text-sm sm:text-base text-[#52525B] dark:text-[#A1A1AA]">
-          Pay once, keep every pack forever. Up to 10x cheaper than standard coaching bundles.
+          Pay once, keep your unlocked packs. Exact final INR price — 0% Gateway Fee, No Hidden Charges.
         </p>
 
         {/* Segmented Billing Toggle */}
@@ -211,7 +211,7 @@ export function PricingSection({ onSelectPlan }: PricingSectionProps) {
                         strokeWidth={2.25}
                         className={`h-4 w-4 shrink-0 mt-0.5 ${
                           plan.highlighted
-                            ? 'text-[#65A30D] dark:text-[#A3E635]'
+                            ? 'text-[#3F6212] dark:text-[#A3E635]'
                             : 'text-[#52525B] dark:text-[#A1A1AA]'
                         }`}
                       />
@@ -264,7 +264,7 @@ export function PricingSection({ onSelectPlan }: PricingSectionProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <ShieldCheck strokeWidth={1.75} className="h-4 w-4 text-[#65A30D] dark:text-[#A3E635]" />
+          <ShieldCheck strokeWidth={1.75} className="h-4 w-4 text-[#3F6212] dark:text-[#A3E635]" aria-hidden="true" />
           {upiApps.map((app) => (
             <span key={app} className="ql-micro-pill">
               {app}

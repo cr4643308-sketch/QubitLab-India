@@ -1,17 +1,21 @@
 import { useState } from 'react';
 import { motion } from 'motion/react';
-import { AlertCircle, Check, Copy, Headset, Loader2, Percent, ShieldCheck } from 'lucide-react';
+import { AlertCircle, Check, Clock, Copy, Headset, Loader2, Mail, MapPin, Percent, ShieldCheck } from 'lucide-react';
 import { NeonStatusPill } from './NeonStatusPill';
 import { getAuthHeaders } from '../utils/auth';
 import { sanitizeTextInput } from '../utils/sanitize';
 
+import type { AppRoute } from '../types/store';
+
 interface SupportPageProps {
   activeUser: string | null;
+  onNavigate?: (route: AppRoute) => void;
 }
 
-export function SupportPage({ activeUser }: SupportPageProps) {
+export function SupportPage({ activeUser, onNavigate }: SupportPageProps) {
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
+  const [consentChecked, setConsentChecked] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -33,6 +37,10 @@ export function SupportPage({ activeUser }: SupportPageProps) {
       setError('Please enter a subject (3+ chars) and message (10+ chars).');
       return;
     }
+    if (!consentChecked) {
+      setError('Please agree to the Privacy Policy before sending your message.');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -52,6 +60,7 @@ export function SupportPage({ activeUser }: SupportPageProps) {
       setSent(true);
       setSubject('');
       setMessage('');
+      setConsentChecked(false);
     } catch {
       setError('Network error while sending message.');
     } finally {
@@ -110,7 +119,12 @@ export function SupportPage({ activeUser }: SupportPageProps) {
                 maxLength={140}
                 required
                 value={subject}
-                onChange={(e) => setSubject(e.target.value)}
+                onChange={(e) => {
+                  setSubject(e.target.value);
+                  if (error) setError(null);
+                }}
+                aria-invalid={Boolean(error && subject.trim().length < 3)}
+                aria-describedby={error ? 'ql-support-error' : undefined}
                 placeholder="UPI payment, viva pack, or referral question"
                 className="w-full h-11 px-4 rounded-xl bg-white dark:bg-[#09090B] border border-[#E4E4E7] dark:border-white/[0.12] text-sm text-[#09090B] dark:text-white placeholder:text-[#71717A] focus:outline-none focus:border-[#A3E635] transition-colors"
               />
@@ -129,15 +143,52 @@ export function SupportPage({ activeUser }: SupportPageProps) {
                 maxLength={2000}
                 required
                 value={message}
-                onChange={(e) => setMessage(e.target.value)}
+                onChange={(e) => {
+                  setMessage(e.target.value);
+                  if (error) setError(null);
+                }}
+                aria-invalid={Boolean(error && message.trim().length < 10)}
+                aria-describedby={error ? 'ql-support-error' : undefined}
                 placeholder="Tell us what you are stuck on..."
                 className="w-full p-4 rounded-xl bg-white dark:bg-[#09090B] border border-[#E4E4E7] dark:border-white/[0.12] text-sm text-[#09090B] dark:text-white placeholder:text-[#71717A] focus:outline-none focus:border-[#A3E635] transition-colors resize-none"
               />
             </div>
 
+            <label className="flex items-start gap-2.5 text-xs text-[#52525B] dark:text-[#D4D4D8] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={consentChecked}
+                onChange={(e) => {
+                  setConsentChecked(e.target.checked);
+                  if (error) setError(null);
+                }}
+                className="mt-0.5 h-4 w-4 rounded border-[#71717A] accent-[#A3E635] ql-focus shrink-0"
+              />
+              <span className="leading-snug">
+                I agree to the{' '}
+                <a
+                  href="#/privacy"
+                  onClick={(e) => {
+                    if (onNavigate) {
+                      e.preventDefault();
+                      onNavigate({ page: 'privacy' });
+                    }
+                  }}
+                  className="underline font-semibold text-[#3F6212] dark:text-[#A3E635] ql-focus rounded-sm"
+                >
+                  Privacy Policy
+                </a>{' '}
+                so QubitLab can respond to my inquiry.
+              </span>
+            </label>
+
             {error && (
-              <div className="flex items-start gap-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#09090B] border border-[#09090B]/30 dark:border-white/30 text-xs text-[#09090B] dark:text-white">
-                <AlertCircle strokeWidth={1.75} className="h-4 w-4 shrink-0 mt-0.5" />
+              <div
+                id="ql-support-error"
+                role="alert"
+                className="flex items-start gap-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#09090B] border border-red-500/40 text-xs text-[#09090B] dark:text-white"
+              >
+                <AlertCircle strokeWidth={1.75} className="h-4 w-4 shrink-0 mt-0.5 text-red-600 dark:text-red-400" aria-hidden="true" />
                 <span>{error}</span>
               </div>
             )}
@@ -145,16 +196,16 @@ export function SupportPage({ activeUser }: SupportPageProps) {
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="submit"
-                disabled={submitting}
-                className="h-11 px-6 rounded-full bg-[#A3E635] hover:bg-[#BEF264] text-[#09090B] text-sm font-bold inline-flex items-center gap-2 disabled:opacity-60 cursor-pointer active:scale-[0.98] transition-all ql-focus"
+                disabled={submitting || !consentChecked}
+                className="h-11 px-6 rounded-full bg-[#A3E635] hover:bg-[#BEF264] text-[#09090B] text-sm font-bold inline-flex items-center gap-2 disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer active:scale-[0.98] transition-all ql-focus"
               >
-                {submitting && <Loader2 strokeWidth={2} className="h-4 w-4 animate-spin" />}
+                {submitting && <Loader2 strokeWidth={2} className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 <span>Send Message</span>
               </button>
 
               {sent && (
-                <span className="ql-micro-pill text-[#3F6212] dark:text-[#A3E635] border-[#BEF264] dark:border-[#A3E635]/35 bg-[#F7FEE7] dark:bg-[#A3E635]/10">
-                  Received — typical reply under 2 hours
+                <span role="status" className="ql-micro-pill text-[#3F6212] dark:text-[#A3E635] border-[#BEF264] dark:border-[#A3E635]/35 bg-[#F7FEE7] dark:bg-[#A3E635]/10">
+                  Received — we reply during support hours
                 </span>
               )}
             </div>
@@ -215,7 +266,7 @@ export function SupportPage({ activeUser }: SupportPageProps) {
             className="rounded-2xl p-6 ql-card-static space-y-3"
           >
             <div className="flex items-center gap-2 text-sm font-bold text-[#09090B] dark:text-white">
-              <ShieldCheck strokeWidth={1.75} className="h-4 w-4 text-[#65A30D] dark:text-[#A3E635]" />
+              <ShieldCheck strokeWidth={1.75} className="h-4 w-4 text-[#3F6212] dark:text-[#A3E635]" aria-hidden="true" />
               <span>Accepted UPI Apps</span>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -225,6 +276,37 @@ export function SupportPage({ activeUser }: SupportPageProps) {
                 </span>
               ))}
             </div>
+          </motion.div>
+
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.15 }}
+            transition={{ type: 'spring', stiffness: 260, damping: 26, delay: 0.14 }}
+            className="rounded-2xl p-6 ql-card-static space-y-3"
+          >
+            <h3 className="font-display text-base font-bold text-[#09090B] dark:text-white">
+              Business &amp; Contact Details
+            </h3>
+            <ul className="space-y-2.5 text-xs text-[#52525B] dark:text-[#A1A1AA]">
+              <li className="flex items-center gap-2.5">
+                <Mail strokeWidth={1.75} className="h-4 w-4 text-[#3F6212] dark:text-[#A3E635] shrink-0" aria-hidden="true" />
+                <a
+                  href="mailto:support@qubitlab.in"
+                  className="font-medium text-[#09090B] dark:text-white hover:text-[#3F6212] dark:hover:text-[#A3E635] underline transition-colors ql-focus rounded-sm"
+                >
+                  support@qubitlab.in
+                </a>
+              </li>
+              <li className="flex items-center gap-2.5">
+                <Clock strokeWidth={1.75} className="h-4 w-4 text-[#3F6212] dark:text-[#A3E635] shrink-0" aria-hidden="true" />
+                <span>Mon–Sat, 10:00 AM – 8:00 PM IST</span>
+              </li>
+              <li className="flex items-center gap-2.5">
+                <MapPin strokeWidth={1.75} className="h-4 w-4 text-[#3F6212] dark:text-[#A3E635] shrink-0" aria-hidden="true" />
+                <span>QubitLab · Digital Learning &amp; Developer Resources, India</span>
+              </li>
+            </ul>
           </motion.div>
         </aside>
       </div>

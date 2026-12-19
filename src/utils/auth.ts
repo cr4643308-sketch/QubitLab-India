@@ -1,153 +1,291 @@
-import type { CodeRunnerSettings } from '../types/store';
-import { sanitizeIdentifier } from './sanitize';
+import type { CodeRunnerSettings, UpiOrder, UserProfile } from '../types/store';
 
-// Legacy plaintext storage keys — scrubbed automatically on startup
+// Non-sensitive profile snapshot for instant zero-flicker UI hydration.
+// Actual auth credential lives strictly inside the HttpOnly cookie set by the server.
+const USER_SESSION_KEY = 'qubitlab_user_session';
+const PURCHASED_ITEMS_KEY = 'qubitlab_purchased_items';
+
+// Legacy insecure keys — removed cleanly on startup
 const LEGACY_USERS_KEY = 'qubitlab_users_v1';
 const LEGACY_SESSION_KEY = 'qubitlab_active_user_v1';
-const LEGACY_PURCHASES_KEY = 'qubitlab_purchased_items';
 
 const PROGRESS_STORAGE_PREFIX = 'qubitlab_progress_v2_';
 const CODE_SETTINGS_KEY = 'qubitlab_code_runner_settings_v2';
 const CODE_CONTENT_KEY = 'qubitlab_code_runner_content_v2';
 
-export const NINE_DIGIT_REGEX = /^\d{9}$/;
+export const COMMON_API_HEADERS: Record<string, string> = {
+  'Content-Type': 'application/json',
+  'X-Requested-With': 'QubitLab',
+};
 
-export interface AuthResult {
-  ok: boolean;
-  username?: string;
-  userId?: string;
-  error?: string;
+export function getAuthHeaders(): Record<string, string> {
+  return { 'X-Requested-With': 'QubitLab' };
 }
-
-// Keep verified Bearer token strictly in JS memory (never in localStorage/sessionStorage)
-let inMemoryToken: string | null = null;
-let inMemoryUsername: string | null = null;
 
 export function scrubLegacyCredentials(): void {
   try {
     localStorage.removeItem(LEGACY_USERS_KEY);
     localStorage.removeItem(LEGACY_SESSION_KEY);
-    localStorage.removeItem(LEGACY_PURCHASES_KEY);
   } catch {
     // ignore storage errors
   }
 }
 
-// Run cleanup immediately when module loads
 scrubLegacyCredentials();
 
-export function getAuthToken(): string | null {
-  return inMemoryToken;
+export function loadCachedUserProfile(): UserProfile | null {
+  try {
+    const raw = localStorage.getItem(USER_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<UserProfile>;
+    if (!parsed || typeof parsed.id !== 'string' || typeof parsed.username !== 'string') {
+      return null;
+    }
+    return {
+      id: parsed.id,
+      username: parsed.username,
+      webShownName: typeof parsed.webShownName === 'string' && parsed.webShownName.trim()
+        ? parsed.webShownName
+        : parsed.username,
+      email: typeof parsed.email === 'string' ? parsed.email : undefined,
+      phone: typeof parsed.phone === 'string' ? parsed.phone : undefined,
+      role: 'student',
+      purchasedItems: Array.isArray(parsed.purchasedItems)
+        ? parsed.purchasedItems.filter((x): x is string => typeof x === 'string')
+        : [],
+      createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : undefined,
+    };
+  } catch {
+    return null;
+  }
 }
 
-export function getAuthHeaders(): Record<string, string> {
-  return inMemoryToken ? { Authorization: `Bearer ${inMemoryToken}` } : {};
+export function saveCachedUserProfile(user: UserProfile | null): void {
+  try {
+    if (!user) {
+      localStorage.removeItem(USER_SESSION_KEY);
+      return;
+    }
+    localStorage.setItem(USER_SESSION_KEY, JSON.stringify(user));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getCachedPurchasedItems(userId?: string): string[] {
+  try {
+    const raw = localStorage.getItem(PURCHASED_ITEMS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    // Support both legacy array format and per-user object map
+    if (Array.isArray(parsed)) {
+      return parsed.filter((x): x is string => typeof x === 'string');
+    }
+    if (parsed && typeof parsed === 'object' && userId) {
+      const list = (parsed as Record<string, unknown>)[userId];
+      return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCachedPurchasedItems(userId: string, productIds: string[]): void {
+  try {
+    const unique = Array.from(new Set(productIds));
+    const raw = localStorage.getItem(PURCHASED_ITEMS_KEY);
+    let map: Record<string, string[]> = {};
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        map = parsed as Record<string, string[]>;
+      }
+    }
+    map[userId] = unique;
+    localStorage.setItem(PURCHASED_ITEMS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function getActiveSession(): string | null {
-  return inMemoryUsername;
+  return loadCachedUserProfile()?.username ?? null;
 }
 
-export function clearActiveSession(): void {
-  inMemoryToken = null;
-  inMemoryUsername = null;
+export interface CaptchaChallenge {
+  mode: 'turnstile' | 'math';
+  prompt: string;
+  challengeToken: string;
 }
 
-export async function signUpUser(
-  rawIdentifier: string,
-  rawPassword: string
-): Promise<AuthResult> {
-  const identifier = sanitizeIdentifier(rawIdentifier);
-  const password = rawPassword.trim();
-
-  if (identifier.length < 3) {
-    return {
-      ok: false,
-      error: 'Enter a valid email or username (at least 3 characters).',
-    };
-  }
-
-  if (!NINE_DIGIT_REGEX.test(password)) {
-    return {
-      ok: false,
-      error: 'Access Key must be strictly 9 numeric digits.',
-    };
-  }
-
+export async function fetchCaptchaChallenge(): Promise<CaptchaChallenge | null> {
   try {
-    const res = await fetch('/api/auth/signup', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ identifier, password }),
-    });
-    const data = (await res.json().catch(() => ({}))) as {
-      token?: string;
-      user?: { id: string; username: string };
-      error?: string;
-    };
-
-    if (!res.ok || !data.token || !data.user) {
-      return { ok: false, error: data.error || 'Could not create account.' };
-    }
-
-    inMemoryToken = data.token;
-    inMemoryUsername = data.user.username;
-    return { ok: true, username: data.user.username, userId: data.user.id };
+    const res = await fetch('/api/auth/captcha', { credentials: 'include' });
+    if (!res.ok) return null;
+    return (await res.json()) as CaptchaChallenge;
   } catch {
-    return { ok: false, error: 'Network error while creating account.' };
+    return null;
   }
 }
 
-export async function loginUser(
-  rawIdentifier: string,
-  rawPassword: string
-): Promise<AuthResult> {
-  const identifier = sanitizeIdentifier(rawIdentifier);
-  const password = rawPassword.trim();
+export interface SendOtpResponse {
+  ok: boolean;
+  challengeId?: string;
+  channel?: 'email' | 'phone';
+  maskedTarget?: string;
+  expiresInSec?: number;
+  deliveredVia?: 'email' | 'sms' | 'trial';
+  previewOtp?: string;
+  error?: string;
+}
 
-  if (!identifier) {
-    return { ok: false, error: 'Please enter your email or username.' };
-  }
-
-  if (!password) {
-    return { ok: false, error: 'Please enter your 9-digit access key.' };
-  }
-
+export async function sendOtpCode(payload: {
+  mode: 'login' | 'signup';
+  contact: string;
+  username?: string;
+  webShownName?: string;
+  secondaryEmail?: string;
+  captchaChallengeId: string;
+  captchaAnswer: string;
+}): Promise<SendOtpResponse> {
   try {
-    const res = await fetch('/api/auth/login', {
+    const res = await fetch('/api/auth/send-otp', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ identifier, password }),
+      credentials: 'include',
+      headers: COMMON_API_HEADERS,
+      body: JSON.stringify(payload),
     });
-    const data = (await res.json().catch(() => ({}))) as {
-      token?: string;
-      user?: { id: string; username: string };
-      error?: string;
-    };
-
-    if (!res.ok || !data.token || !data.user) {
-      return { ok: false, error: data.error || 'Invalid credentials.' };
+    const data = (await res.json().catch(() => ({}))) as SendOtpResponse;
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || 'Could not send OTP right now.' };
     }
-
-    inMemoryToken = data.token;
-    inMemoryUsername = data.user.username;
-    return { ok: true, username: data.user.username, userId: data.user.id };
+    return data;
   } catch {
-    return { ok: false, error: 'Network error while signing in.' };
+    return { ok: false, error: 'Network error while sending OTP.' };
+  }
+}
+
+export interface VerifyOtpResponse {
+  ok: boolean;
+  isSignup?: boolean;
+  user?: UserProfile;
+  purchasedIds?: string[];
+  error?: string;
+}
+
+export async function verifyOtpCode(
+  challengeId: string,
+  otp: string
+): Promise<VerifyOtpResponse> {
+  try {
+    const res = await fetch('/api/auth/verify-otp', {
+      method: 'POST',
+      credentials: 'include',
+      headers: COMMON_API_HEADERS,
+      body: JSON.stringify({ challengeId, otp }),
+    });
+    const data = (await res.json().catch(() => ({}))) as VerifyOtpResponse;
+    if (!res.ok || !data.ok || !data.user) {
+      return { ok: false, error: data.error || 'Invalid or expired OTP.' };
+    }
+    const owned = Array.isArray(data.purchasedIds) ? data.purchasedIds : [];
+    const hydrated: UserProfile = { ...data.user, purchasedItems: owned };
+    saveCachedUserProfile(hydrated);
+    saveCachedPurchasedItems(hydrated.id, owned);
+    return { ok: true, isSignup: data.isSignup, user: hydrated, purchasedIds: owned };
+  } catch {
+    return { ok: false, error: 'Network error while verifying OTP.' };
+  }
+}
+
+export interface HydratedSession {
+  user: UserProfile | null;
+  purchasedIds: string[];
+  orders: UpiOrder[];
+}
+
+export async function hydrateSessionFromServer(): Promise<HydratedSession> {
+  try {
+    const res = await fetch('/api/auth/me', {
+      method: 'GET',
+      credentials: 'include',
+      headers: getAuthHeaders(),
+    });
+    if (!res.ok) {
+      if (res.status === 401) {
+        saveCachedUserProfile(null);
+      }
+      return { user: null, purchasedIds: [], orders: [] };
+    }
+    const data = (await res.json().catch(() => ({}))) as {
+      user?: UserProfile;
+      purchasedIds?: string[];
+      orders?: UpiOrder[];
+    };
+    if (!data.user) return { user: null, purchasedIds: [], orders: [] };
+    const owned = Array.isArray(data.purchasedIds) ? data.purchasedIds : [];
+    const hydrated: UserProfile = { ...data.user, purchasedItems: owned };
+    saveCachedUserProfile(hydrated);
+    saveCachedPurchasedItems(hydrated.id, owned);
+    return {
+      user: hydrated,
+      purchasedIds: owned,
+      orders: Array.isArray(data.orders) ? data.orders : [],
+    };
+  } catch {
+    const cached = loadCachedUserProfile();
+    return {
+      user: cached,
+      purchasedIds: cached ? getCachedPurchasedItems(cached.id) : [],
+      orders: [],
+    };
   }
 }
 
 export async function logoutUser(): Promise<void> {
-  const token = inMemoryToken;
-  clearActiveSession();
-  if (!token) return;
+  saveCachedUserProfile(null);
   try {
     await fetch('/api/auth/logout', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
+      credentials: 'include',
+      headers: getAuthHeaders(),
     });
   } catch {
     // ignore network failure on sign-out
+  }
+}
+
+export function clearAllLocalQubitLabData(): void {
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('qubitlab_')) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function deleteMyAccountData(): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch('/api/account/delete-data', {
+      method: 'POST',
+      credentials: 'include',
+      headers: getAuthHeaders(),
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || 'Could not delete account data right now.' };
+    }
+    clearAllLocalQubitLabData();
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Network error while deleting account data.' };
   }
 }
 
