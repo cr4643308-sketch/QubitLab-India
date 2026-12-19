@@ -551,19 +551,13 @@ export function AiDoubtSolver({ initialQuery = null }: AiDoubtSolverProps) {
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
             className="flex-1 flex flex-col items-center justify-center text-center px-3 py-10 sm:py-14"
           >
-            <div className="mb-6">
+            <div className="mb-7">
               <GlowingAiOrb size="lg" thinking={isLoading} />
             </div>
 
-            <span className="font-mono text-xs font-semibold text-[#3F6212] dark:text-[#A3E635] mb-2">
-              All-Subject Smart Tutor
-            </span>
             <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-[-0.03em] leading-[1.08] text-[#09090B] dark:text-white max-w-xl">
               How can I <span className="ql-editorial-italic">help you</span> today?
             </h1>
-            <p className="mt-3 text-sm text-[#52525B] dark:text-[#A1A1AA] max-w-md">
-              Ask Maths, Physics, Chemistry, Biology, History, English, Coding, or Cybersecurity doubts in Hinglish or English.
-            </p>
           </motion.div>
         ) : (
           <div className="w-full max-w-3xl mx-auto px-1 sm:px-2 py-4 space-y-5">

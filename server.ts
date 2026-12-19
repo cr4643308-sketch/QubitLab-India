@@ -531,13 +531,14 @@ function getGmailTransporter(): { user: string; transporter: Transporter } | nul
   }
 
   const transporter = nodemailer.createTransport({
-    host: 'smtp.gmail.com',
-    port: 465,
-    secure: true,
+    service: 'gmail',
     auth: {
       user,
       pass,
     },
+    connectionTimeout: 8000,
+    greetingTimeout: 8000,
+    socketTimeout: 10000,
   });
 
   cachedGmailTransporter = { user, pass, transporter };
@@ -653,15 +654,41 @@ function buildQubitLabOtpEmailHtml(otp: string, unsubscribeUrl: string): string 
 </html>`;
 }
 
-async function tryDeliverEmailOtp(email: string, otp: string): Promise<boolean> {
-  if (!/^\d{6}$/.test(otp)) return false;
+interface OtpDeliveryResult {
+  ok: boolean;
+  reason?: 'missing_env' | 'invalid_input' | 'smtp_error' | 'sms_error';
+  errorMessage?: string;
+}
+
+function scrubSecretFromError(message: string, secret?: string): string {
+  if (!secret || secret.length < 4) return message;
+  return message.split(secret).join('[REDACTED]');
+}
+
+async function tryDeliverEmailOtp(email: string, otp: string): Promise<OtpDeliveryResult> {
+  if (!/^\d{6}$/.test(otp)) {
+    return {
+      ok: false,
+      reason: 'invalid_input',
+      errorMessage: 'Generated OTP code was invalid. Please try again.',
+    };
+  }
   const gmail = getGmailTransporter();
-  if (!gmail) return false;
+  if (!gmail) {
+    console.error('OTP_SEND_ERROR: Missing GMAIL_USER or GMAIL_APP_PASSWORD environment variable.');
+    return { ok: false, reason: 'missing_env' };
+  }
 
   const from =
     stripHeaderControlChars(process.env.EMAIL_FROM || '') || `QubitLab <${gmail.user}>`;
   const to = stripHeaderControlChars(email);
-  if (!to) return false;
+  if (!to) {
+    return {
+      ok: false,
+      reason: 'invalid_input',
+      errorMessage: 'Recipient email address is invalid.',
+    };
+  }
   const unsubscribeUrl = buildUnsubscribeUrl(to);
 
   try {
@@ -676,16 +703,31 @@ async function tryDeliverEmailOtp(email: string, otp: string): Promise<boolean> 
       text: `Your QubitLab 6-digit verification code is ${otp}. It expires in 5 minutes. Do not share this code with anyone.\n\nUnsubscribe from non-transactional QubitLab emails: ${unsubscribeUrl}`,
       html: buildQubitLabOtpEmailHtml(otp, unsubscribeUrl),
     });
-    return true;
-  } catch {
+    return { ok: true };
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const rawPass = (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
+    const safeMsg = scrubSecretFromError(rawMsg, rawPass);
+    console.error('OTP_SEND_ERROR:', safeMsg);
     logServerEvent('warn', 'otp.email_provider_error');
-    return false;
+    const isAuthErr =
+      /EAUTH|535|Invalid login|BadCredentials|Username and Password not accepted/i.test(safeMsg);
+    return {
+      ok: false,
+      reason: 'smtp_error',
+      errorMessage: isAuthErr
+        ? 'Gmail SMTP auth failed — check GMAIL_USER & GMAIL_APP_PASSWORD (use a 16-char Google App Password with 2-Step Verification enabled).'
+        : `Gmail SMTP delivery failed: ${safeMsg.slice(0, 180)}`,
+    };
   }
 }
 
-async function tryDeliverSmsOtp(phoneNormalized: string, otp: string): Promise<boolean> {
+async function tryDeliverSmsOtp(phoneNormalized: string, otp: string): Promise<OtpDeliveryResult> {
   const apiKey = process.env.FAST2SMS_API_KEY?.trim();
-  if (!apiKey) return false;
+  if (!apiKey) {
+    console.error('OTP_SEND_ERROR: Missing FAST2SMS_API_KEY environment variable.');
+    return { ok: false, reason: 'missing_env' };
+  }
   const tenDigits = phoneNormalized.replace(/^\+91/, '');
   // Standard WebOTP format so Android Chrome / OS autofill detects the 6-digit code automatically
   const smsMessage = `Your QubitLab OTP is ${otp}. Valid for 5 minutes.\n\n@qubitlab-india.vercel.app #${otp}`;
@@ -703,10 +745,28 @@ async function tryDeliverSmsOtp(phoneNormalized: string, otp: string): Promise<b
         numbers: tenDigits,
       }),
     });
-    return res.ok;
-  } catch {
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      const safeErr = scrubSecretFromError(errBody.slice(0, 180), apiKey);
+      console.error('OTP_SEND_ERROR:', `SMS provider HTTP ${res.status}`, safeErr);
+      logServerEvent('warn', 'otp.sms_provider_error');
+      return {
+        ok: false,
+        reason: 'sms_error',
+        errorMessage: `SMS OTP delivery failed (HTTP ${res.status}). Check FAST2SMS_API_KEY or use Email OTP.`,
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const safeMsg = scrubSecretFromError(rawMsg, apiKey);
+    console.error('OTP_SEND_ERROR:', safeMsg);
     logServerEvent('warn', 'otp.sms_provider_error');
-    return false;
+    return {
+      ok: false,
+      reason: 'sms_error',
+      errorMessage: `SMS OTP delivery failed: ${safeMsg.slice(0, 180)}`,
+    };
   }
 }
 
@@ -880,7 +940,16 @@ function issueUserSession(res: Response, user: ServerUserRecord): void {
 }
 
 app.post('/api/auth/send-otp', otpSendRateLimit, async (req, res) => {
-  const parsed = sendOtpSchema.safeParse(req.body ?? {});
+  let rawBody: unknown = req.body ?? {};
+  if (typeof rawBody === 'string') {
+    try {
+      rawBody = JSON.parse(rawBody);
+    } catch {
+      res.status(400).json({ error: 'Invalid JSON request body.' });
+      return;
+    }
+  }
+  const parsed = sendOtpSchema.safeParse(rawBody);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid OTP request.' });
     return;
@@ -984,7 +1053,7 @@ app.post('/api/auth/send-otp', otpSendRateLimit, async (req, res) => {
     expiresAt: Date.now() + OTP_TTL_MS,
   });
 
-  const delivered =
+  const delivery =
     detected.type === 'email'
       ? await tryDeliverEmailOtp(detected.normalized, otp)
       : await tryDeliverSmsOtp(detected.normalized, otp);
@@ -992,19 +1061,45 @@ app.post('/api/auth/send-otp', otpSendRateLimit, async (req, res) => {
   logServerEvent('info', 'auth.otp_sent', {
     mode,
     channel: detected.type,
-    delivered,
+    delivered: delivery.ok,
+    reason: delivery.reason || 'ok',
   });
 
-  // Never leak raw OTP in production responses or once a real provider delivers it.
-  const canPreview = !isProduction && !delivered;
+  if (!delivery.ok && delivery.reason !== 'missing_env') {
+    otpChallenges.delete(challengeId);
+    res.status(502).json({
+      ok: false,
+      error:
+        delivery.errorMessage ||
+        'OTP delivery failed. Please check server mail/SMS configuration and try again.',
+    });
+    return;
+  }
+
+  if (!delivery.ok && delivery.reason === 'missing_env') {
+    res.json({
+      ok: true,
+      challengeId,
+      channel: detected.type,
+      maskedTarget: detected.display,
+      expiresInSec: Math.floor(OTP_TTL_MS / 1000),
+      deliveredVia: 'preview',
+      previewOtp: otp,
+      previewNotice:
+        detected.type === 'email'
+          ? 'Preview Mode OTP — set GMAIL_USER & GMAIL_APP_PASSWORD for real email delivery.'
+          : 'Preview Mode OTP — set FAST2SMS_API_KEY for real SMS delivery.',
+    });
+    return;
+  }
+
   res.json({
     ok: true,
     challengeId,
     channel: detected.type,
     maskedTarget: detected.display,
     expiresInSec: Math.floor(OTP_TTL_MS / 1000),
-    deliveredVia: delivered ? (detected.type === 'email' ? 'email' : 'sms') : 'trial',
-    ...(canPreview ? { previewOtp: otp } : {}),
+    deliveredVia: detected.type === 'email' ? 'email' : 'sms',
   });
 });
 

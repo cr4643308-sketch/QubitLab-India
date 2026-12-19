@@ -126,8 +126,9 @@ export interface SendOtpResponse {
   channel?: 'email' | 'phone';
   maskedTarget?: string;
   expiresInSec?: number;
-  deliveredVia?: 'email' | 'sms' | 'trial';
+  deliveredVia?: 'email' | 'sms' | 'preview' | 'trial';
   previewOtp?: string;
+  previewNotice?: string;
   error?: string;
 }
 
@@ -146,13 +147,36 @@ export async function sendOtpCode(payload: {
       headers: COMMON_API_HEADERS,
       body: JSON.stringify(payload),
     });
-    const data = (await res.json().catch(() => ({}))) as SendOtpResponse;
+    const rawText = await res.text();
+    let data: SendOtpResponse | null = null;
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText) as SendOtpResponse;
+      } catch {
+        data = null;
+      }
+    }
+    if (!data) {
+      return {
+        ok: false,
+        error: `/api/auth/send-otp returned HTTP ${res.status} (non-JSON response). Check vercel.json API rewrites and ensure the backend server is running.`,
+      };
+    }
     if (!res.ok || !data.ok) {
-      return { ok: false, error: data.error || 'Could not send OTP right now.' };
+      return {
+        ok: false,
+        error: data.error || `OTP request failed (HTTP ${res.status}).`,
+      };
     }
     return data;
-  } catch {
-    return { ok: false, error: 'Network error while sending OTP.' };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    return {
+      ok: false,
+      error: msg
+        ? `Network error while sending OTP: ${msg}`
+        : 'Network error while sending OTP. Please check your connection.',
+    };
   }
 }
 

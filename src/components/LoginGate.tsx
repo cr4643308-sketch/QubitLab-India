@@ -175,6 +175,7 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
   const [maskedTarget, setMaskedTarget] = useState('');
   const [deliveryChannel, setDeliveryChannel] = useState<'email' | 'phone'>('email');
   const [previewOtp, setPreviewOtp] = useState<string | null>(null);
+  const [previewNotice, setPreviewNotice] = useState<string | null>(null);
   const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
   const [resendSec, setResendSec] = useState(0);
   const [otpStatus, setOtpStatus] = useState<OtpVisualStatus>('idle');
@@ -352,6 +353,7 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
       setMaskedTarget(res.maskedTarget || detected.display);
       setDeliveryChannel(res.channel || (detected.type === 'phone' ? 'phone' : 'email'));
       setPreviewOtp(res.previewOtp || null);
+      setPreviewNotice(res.previewNotice || null);
       setDigits(['', '', '', '', '', '']);
       setOtpStatus('idle');
       setAutofillPayload(null);
@@ -1111,31 +1113,38 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
               className="space-y-5"
             >
               {previewOtp && (
-                <div className="rounded-2xl p-3 border border-[#A3E635]/50 bg-[#A3E635]/12 flex items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-2 text-[#09090B] dark:text-white">
-                    <ShieldCheck strokeWidth={1.8} className="h-4 w-4 text-[#3F6212] dark:text-[#A3E635] shrink-0" aria-hidden="true" />
-                    <span>
-                      Trial Mode OTP:{' '}
-                      <strong className="font-mono tracking-widest text-[#3F6212] dark:text-[#A3E635]">
-                        {previewOtp}
-                      </strong>
-                    </span>
+                <div className="rounded-2xl p-3 border border-[#A3E635]/50 bg-[#A3E635]/12 flex flex-col gap-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[#09090B] dark:text-white">
+                      <ShieldCheck strokeWidth={1.8} className="h-4 w-4 text-[#3F6212] dark:text-[#A3E635] shrink-0" aria-hidden="true" />
+                      <span>
+                        Preview Mode OTP:{' '}
+                        <strong className="font-mono tracking-widest text-[#3F6212] dark:text-[#A3E635]">
+                          {previewOtp}
+                        </strong>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={submitting || otpStatus === 'success'}
+                      onClick={() => {
+                        setError(null);
+                        setOtpStatus('idle');
+                        setAutofillPayload((prev) => ({
+                          code: previewOtp,
+                          seq: (prev?.seq ?? 0) + 1,
+                        }));
+                      }}
+                      className="text-[11px] font-bold underline text-[#09090B] dark:text-[#A3E635] disabled:opacity-50 cursor-pointer shrink-0"
+                    >
+                      Auto-fill
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    disabled={submitting || otpStatus === 'success'}
-                    onClick={() => {
-                      setError(null);
-                      setOtpStatus('idle');
-                      setAutofillPayload((prev) => ({
-                        code: previewOtp,
-                        seq: (prev?.seq ?? 0) + 1,
-                      }));
-                    }}
-                    className="text-[11px] font-bold underline text-[#09090B] dark:text-[#A3E635] disabled:opacity-50 cursor-pointer shrink-0"
-                  >
-                    Auto-fill
-                  </button>
+                  {previewNotice && (
+                    <p className="text-[11px] leading-snug text-[#52525B] dark:text-[#A1A1AA] pl-6">
+                      {previewNotice}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -1204,6 +1213,7 @@ export function LoginGate({ onAuthenticated, onNavigate }: LoginGateProps) {
                     setOtpStatus('idle');
                     setAutofillPayload(null);
                     setPreviewOtp(null);
+                    setPreviewNotice(null);
                   }}
                   className="inline-flex items-center gap-1 hover:text-[#09090B] dark:hover:text-white disabled:opacity-50 cursor-pointer"
                 >
