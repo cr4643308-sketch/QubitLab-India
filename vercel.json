@@ -1,13 +1,13 @@
 {
   "rewrites": [
     {
-      "source": "/((?!api(?:/|$)|assets/|favicon\\.ico|favicon\\.svg|favicon-32x32\\.png|apple-touch-icon\\.png|og-qubitlab\\.jpg|site\\.webmanifest|robots\\.txt|sitemap\\.xml).*)",
+      "source": "/((?!api(?:/|$)|assets/|favicon[^/]*|apple-touch-icon\\.png|icon-[^/]+\\.png|og-qubitlab\\.jpg|site\\.webmanifest|robots\\.txt|sitemap\\.xml).*)",
       "destination": "/index.html"
     }
   ],
   "headers": [
     {
-      "source": "/(favicon\\.ico|favicon\\.svg|favicon-32x32\\.png|apple-touch-icon\\.png|og-qubitlab\\.jpg|site\\.webmanifest)",
+      "source": "/(favicon\\.ico|favicon\\.svg|favicon-16x16\\.png|favicon-32x32\\.png|apple-touch-icon\\.png|icon-192\\.png|icon-512\\.png|og-qubitlab\\.jpg|site\\.webmanifest)",
       "headers": [
         {
           "key": "Cache-Control",
